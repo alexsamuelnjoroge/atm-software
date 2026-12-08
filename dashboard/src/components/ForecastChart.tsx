@@ -34,13 +34,25 @@ function timeTicks(t0: number, t1: number): { t: number; label: string }[] {
   return ticks;
 }
 
+/** A shaded span behind the line, e.g. a public holiday. */
+export interface ChartBand {
+  start: number;
+  end: number;
+  label: string;
+  /** Shorter label for narrow bands; the band is unlabelled if even this doesn't fit. */
+  shortLabel?: string;
+}
+
 interface Props {
   projection: CashPoint[];
   cashoutAt: string | null;
+  bands?: ChartBand[];
 }
 
+const CHAR_PX = 6.2; // approximate width of an 11px label character
+
 /** Projected cash on hand. One series, so no legend: the card title names it. */
-export function ForecastChart({ projection, cashoutAt }: Props) {
+export function ForecastChart({ projection, cashoutAt, bands = [] }: Props) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const width = useWidth(wrapRef);
   const [hover, setHover] = useState<number | null>(null);
@@ -89,6 +101,16 @@ export function ForecastChart({ projection, cashoutAt }: Props) {
   };
 
   const hp = hover != null ? series[hover] : null;
+  const hoverBand = hp ? bands.find((b) => hp.t >= b.start && hp.t < b.end) : undefined;
+  const visibleBands = bands
+    .filter((b) => b.end > t0 && b.start < t1)
+    .map((b) => {
+      const bx0 = x(Math.max(b.start, t0));
+      const bx1 = x(Math.min(b.end, t1));
+      const room = bx1 - bx0 - 8;
+      const text = [b.label, b.shortLabel].find((l) => l && l.length * CHAR_PX <= room);
+      return { ...b, x0: bx0, x1: bx1, text };
+    });
   const summary = showCashout
     ? `Projected cash falls from ${money(series[0].v)} to zero by ${dateTime(cashout!)}.`
     : `Projected cash falls from ${money(series[0].v)} to ${money(series[series.length - 1].v)} by ${dateTime(t1)}.`;
@@ -117,6 +139,17 @@ export function ForecastChart({ projection, cashoutAt }: Props) {
           <text key={tk.t} className="tick" x={x(tk.t)} y={HEIGHT - 10} textAnchor="middle">
             {tk.label}
           </text>
+        ))}
+
+        {visibleBands.map((b) => (
+          <g key={b.start}>
+            <rect className="band" x={b.x0} y={M.top} width={b.x1 - b.x0} height={plotH} />
+            {b.text && (
+              <text className="tick band-label" x={b.x0 + 4} y={M.top + 12}>
+                {b.text}
+              </text>
+            )}
+          </g>
         ))}
 
         <path className="series-area" d={area} />
@@ -164,6 +197,7 @@ export function ForecastChart({ projection, cashoutAt }: Props) {
         >
           <div className="muted small">{dateTime(hp.t)}</div>
           <div className="tooltip-value">{money(hp.v)}</div>
+          {hoverBand && <div className="muted small">{hoverBand.label}</div>}
         </div>
       )}
 

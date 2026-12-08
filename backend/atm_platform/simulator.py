@@ -1,7 +1,7 @@
 """Simulates a fleet of ATMs and streams their telemetry to the platform API.
 
 Each simulated ATM has a site type with its own daily and weekly demand
-pattern, payday spikes, scheduled cash replenishment (sometimes underloaded,
+pattern, month-end salary spikes, Kenyan public holidays, scheduled cash replenishment (sometimes underloaded,
 like real cash-in-transit runs), random device faults and network outages.
 During an outage it can't authorize withdrawals, and it queues replenishment
 events and sends them when the link returns, the way a real ATM would.
@@ -26,6 +26,8 @@ from zoneinfo import ZoneInfo
 
 import httpx
 
+from .calendars import HOLIDAY, HOLIDAY_EVE, PAYDAY, DemandCalendar
+
 ONE_MINUTE = timedelta(minutes=1)
 
 
@@ -49,14 +51,16 @@ class SiteProfile:
     curve: str
     weekend_factor: float
     replenish_every_days: int
+    # Demand on a public holiday relative to the same weekday.
+    holiday_factor: float
 
 
 SITES = {
-    "airport": SiteProfile(180, "airport", 1.15, 3),
-    "mall": SiteProfile(130, "daytime", 1.5, 4),
-    "transit": SiteProfile(120, "daytime", 0.7, 3),
-    "office": SiteProfile(100, "office", 0.25, 5),
-    "rural": SiteProfile(35, "daytime", 0.9, 7),
+    "airport": SiteProfile(180, "airport", 1.15, 3, 1.25),
+    "mall": SiteProfile(130, "daytime", 1.5, 4, 1.35),
+    "transit": SiteProfile(120, "daytime", 0.7, 3, 0.8),
+    "office": SiteProfile(100, "office", 0.25, 5, 0.2),
+    "rural": SiteProfile(35, "daytime", 0.9, 7, 1.3),  # people travel home upcountry
 }
 
 # Simulated Kenyan sites: (name, site type, latitude, longitude). Locations are
@@ -90,6 +94,8 @@ DEVICES = ("dispenser", "card_reader", "pin_pad", "receipt_printer")
 FAULT_PROBABILITY_PER_MINUTE = 0.004 / 60   # about one fault per ATM every 10 days
 OUTAGE_PROBABILITY_PER_MINUTE = 0.0001      # about one network outage per ATM per week
 PAYDAY_FACTOR = 1.4
+HOLIDAY_EVE_FACTOR = 1.25  # people stock up on cash before a holiday
+CALENDAR = DemandCalendar(country="KE")
 
 
 def _iso(t: datetime) -> str:
@@ -206,7 +212,12 @@ class SimAtm:
         daily = p.daily_withdrawals
         if local.weekday() >= 5:
             daily *= p.weekend_factor
-        if local.day >= 25 or local.day <= 2:  # month-end salaries
+        kind = CALENDAR.day_kind(local.date())
+        if kind == HOLIDAY:
+            daily *= p.holiday_factor
+        elif kind == HOLIDAY_EVE:
+            daily *= HOLIDAY_EVE_FACTOR
+        elif kind == PAYDAY:  # month-end salaries
             daily *= PAYDAY_FACTOR
         return daily * HOURLY_CURVES[p.curve][local.hour] / 24 / 60
 

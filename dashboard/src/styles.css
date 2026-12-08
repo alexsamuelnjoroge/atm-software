@@ -6,6 +6,7 @@
   --text: #191919;
   --text-2: #666666;
   --grid: #e7e7e7;
+  --band: rgba(25, 25, 25, 0.045);
   --axis: #c2c2c2;
   --border: rgba(11, 11, 11, 0.1);
   --hover: rgba(11, 11, 11, 0.04);
@@ -33,6 +34,7 @@
     --text: #efefef;
     --text-2: #9c9c9c;
     --grid: #303030;
+    --band: rgba(239, 239, 239, 0.06);
     --axis: #474747;
     --border: rgba(255, 255, 255, 0.1);
     --hover: rgba(255, 255, 255, 0.05);
@@ -51,6 +53,7 @@
   --text: #efefef;
   --text-2: #9c9c9c;
   --grid: #303030;
+  --band: rgba(239, 239, 239, 0.06);
   --axis: #474747;
   --border: rgba(255, 255, 255, 0.1);
   --hover: rgba(255, 255, 255, 0.05);
@@ -638,3 +641,13 @@ a.cell-title:hover {
   font-weight: 500;
   margin-top: 8px;
 }
+
+/* Calendar bands behind the forecast line: recessive, never a status or series color. */
+.chart .band { fill: var(--band); }
+.chart .band-label { font-size: 11px; }
+
+.accuracy { display: grid; gap: 12px; margin: 0; }
+.accuracy > div { display: grid; grid-template-columns: 1fr auto; align-items: baseline; gap: 2px 12px; }
+.accuracy dt { color: var(--text); }
+.accuracy dd { margin: 0; font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.accuracy .compare { grid-column: 1 / -1; }

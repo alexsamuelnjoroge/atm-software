@@ -56,6 +56,19 @@ export function dateTime(iso: string | number): string {
   }).format(new Date(iso));
 }
 
+/** A local calendar date (YYYY-MM-DD), e.g. "Fri 11 Dec". No time zone shift. */
+export function calendarDay(day: string): string {
+  return new Intl.DateTimeFormat(LOCALE, { timeZone: "UTC", weekday: "short", day: "numeric", month: "short" }).format(
+    new Date(`${day}T12:00:00Z`),
+  );
+}
+
+/** A demand multiplier as a change, e.g. 1.17 -> "+17%", 0.8 -> "−20%". */
+export function demandChange(factor: number): string {
+  const pct = Math.round((factor - 1) * 100);
+  return pct === 0 ? "no change" : `${pct > 0 ? "+" : "−"}${Math.abs(pct)}%`;
+}
+
 /** "in 45 min", "in 7 h", "in 3 days". */
 export function fromNow(hours: number): string {
   if (hours <= 0) return "now";

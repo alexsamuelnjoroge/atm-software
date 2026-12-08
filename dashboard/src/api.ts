@@ -70,6 +70,39 @@ export interface Forecast {
   recommended_load_cents: number;
   confidence: "low" | "medium" | "high";
   projection: CashPoint[];
+  /** Learned demand multiplier per kind of day, relative to a normal day. */
+  day_factors: Record<string, number>;
+  special_days: SpecialDay[];
+}
+
+export type DayKind = "holiday" | "holiday_eve" | "payday";
+
+export interface SpecialDay {
+  /** Local calendar date, YYYY-MM-DD. */
+  day: string;
+  kind: DayKind;
+  label: string;
+  factor: number;
+  starts_at: string;
+  ends_at: string;
+}
+
+export interface BacktestHorizon {
+  horizon_hours: number;
+  origins: number;
+  actual_cents: number;
+  excluded_hours: number;
+  wape: number | null;
+  bias: number | null;
+  baseline_wape: number | null;
+  baseline_bias: number | null;
+}
+
+export interface Backtest {
+  atm_id: string;
+  generated_at: string;
+  days: number;
+  horizons: BacktestHorizon[];
 }
 
 export interface ReplenishmentItem {
@@ -143,6 +176,8 @@ export const api = {
   atms: () => request<Atm[]>("/atms"),
   atm: (id: string) => request<Atm>(`/atms/${encodeURIComponent(id)}`),
   forecast: (id: string) => request<Forecast>(`/atms/${encodeURIComponent(id)}/forecast`),
+  backtest: (id: string, days = 28) =>
+    request<Backtest>(`/atms/${encodeURIComponent(id)}/forecast/backtest?days=${days}`),
   alerts: (opts: { state?: "open" | "resolved" | "all"; atmId?: string; limit?: number } = {}) => {
     const q = new URLSearchParams({ state: opts.state ?? "open", limit: String(opts.limit ?? 200) });
     if (opts.atmId) q.set("atm_id", opts.atmId);

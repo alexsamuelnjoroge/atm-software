@@ -42,10 +42,19 @@ transaction path, and need vendor and acquirer certification before going live.
   key, and only a hash of the key is stored.
 - **Fleet state.** Holds the latest device and cassette state for each ATM,
   and the full history of cash movements.
-- **Forecasting.** Builds an hour-of-week demand profile from up to 8 weeks of
-  history. Hours with few samples are blended towards the average for that
-  hour of the day. It projects the hour each ATM will run out of cash and
-  recommends how much to load for the next replenishment cycle.
+- **Forecasting.** Builds an hour-of-week demand profile in local time from
+  up to 8 weeks of history on normal days. Hours with few samples are blended
+  towards the average for that hour of the day. On top of that it learns a
+  demand multiplier for salary days, public holidays and the day before a
+  holiday, from each ATM's own history (shrunk towards 1.0 until several such
+  days have been seen). Periods when the ATM was out of cash are rebuilt from
+  refills and withdrawals and left out, so an empty ATM isn't mistaken for
+  low demand. It projects the hour each ATM will run out of cash and
+  recommends how much to load for the next replenishment cycle. Fitted models
+  are cached for 15 minutes; projections always use the latest cash on hand.
+- **Backtesting.** `GET /atms/{id}/forecast/backtest` replays a forecast at
+  each past local midnight and reports the error over 24 hours and 7 days,
+  next to the same model without calendar effects.
 - **Alert engine.** Runs on a timer and raises or resolves four kinds of
   alert: `offline`, `device_fault`, `low_cash` and `cashout_risk`.
 - **Storage.** SQLite in development; PostgreSQL in production (same code,
@@ -54,7 +63,7 @@ transaction path, and need vendor and acquirer certification before going live.
 ### Simulator (`backend/atm_platform/simulator.py`) — *built in phase 1*
 Simulates a network of ATMs at different kinds of site (airport, mall,
 transit, office, rural). Each has realistic daily and weekly demand, payday
-spikes, scheduled cash replenishment, device faults and network outages. It
+spikes, Kenyan public holidays (quieter offices, busier malls and towns), scheduled cash replenishment, device faults and network outages. It
 can backfill weeks of history and then stream live. This lets us demo and test
 without bank data, and later replay real customer data through the same API.
 
@@ -119,7 +128,11 @@ industry advisers before relying on them:**
 - **Connectivity and power** are uneven outside the main cities, which makes
   offline resilience (phase 4) more valuable here than in many markets.
 - **Demand patterns.** Month-end salary days and public holidays drive large
-  spikes; both are on the roadmap as forecast features.
+  changes in demand. The forecaster knows the statutory holidays (Public
+  Holidays Act, with Sunday substitutes) and the salary window (25th to 2nd by
+  default). Idd-ul-Fitr and one-off holidays are gazetted shortly beforehand,
+  so they are added through `ATM_EXTRA_HOLIDAYS`. Check the list against the
+  Kenya Gazette each year.
 
 ## Standards we will align with
 - **ISO 8583** — transaction messages between the ATM host and banks/networks.
@@ -138,12 +151,19 @@ industry advisers before relying on them:**
 - No card data or PINs are stored in the fleet platform.
 
 ## Known simplifications (phase 1)
-- Demand is modelled per hour of the week in UTC. That is exact for Kenya,
-  which has no daylight saving; markets with daylight saving would need
-  per-site local time. Holiday calendars are on the roadmap.
+- Demand is modelled in the platform's time zone (`ATM_TIMEZONE`), not per
+  site. Fine for one country; a multi-country fleet needs per-site zones and
+  calendars.
+- Holiday effects are learned from the same 8 weeks of history, so most
+  holidays start at "no history yet" (factor 1.0). A longer daily history
+  would fix this.
+- Backtest accuracy on simulated data flatters the model: the simulator uses
+  the same kind of calendar effects the model looks for. Real bank data is
+  the real test.
 - The recommended load assumes the refill happens now, not at the next
   scheduled visit.
 - Cash on hand comes from the latest heartbeat, so it can lag by one
   heartbeat interval.
-- Withdrawals that fail because the ATM is out of cash or broken are not yet
-  reported. That unmet demand would make forecasts more accurate.
+- Withdrawals that fail because the ATM is out of cash are handled by leaving
+  those periods out. Periods when it was offline or the dispenser was broken
+  are not yet left out, because device-state history isn't stored.

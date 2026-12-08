@@ -205,3 +205,68 @@ def test_forecast_includes_projection(client, register):
     fc = client.get("/api/v1/atms/ATM-1/forecast", headers=ADMIN).json()
     assert fc["projection"][0]["cash_cents"] == 3_000_000
     assert len(fc["projection"]) > 1
+
+
+def test_backtest_endpoint(client, register):
+    key = register()
+    t = now().replace(minute=0, second=0, microsecond=0)
+    events = [
+        {"type": "dispense", "occurred_at": (t - timedelta(hours=h) + timedelta(minutes=30)).isoformat(), "amount_cents": 100_000}
+        for h in range(1, 30 * 24 + 1)
+    ]
+    for i in range(0, len(events), 5000):
+        assert post_events(client, "ATM-1", key, events[i : i + 5000]).status_code == 200
+
+    r = client.get("/api/v1/atms/ATM-1/forecast/backtest", params={"days": 14}, headers=ADMIN)
+    assert r.status_code == 200
+    body = r.json()
+    assert [h["horizon_hours"] for h in body["horizons"]] == [24, 168]
+    day = body["horizons"][0]
+    assert day["origins"] >= 13
+    assert day["wape"] is not None and day["wape"] < 0.1
+    assert client.get("/api/v1/atms/ATM-1/forecast/backtest", params={"days": 1}, headers=ADMIN).status_code == 422
+
+
+def test_out_of_cash_periods_are_rebuilt_from_refills_and_withdrawals(client, register):
+    from atm_platform.services import cash_history
+
+    key = register()
+    t0 = now().replace(minute=0, second=0, microsecond=0) - timedelta(days=2)
+    small = [{"position": 1, "denomination_cents": 100_000, "count": 20, "capacity": 2000}]  # KES 20,000
+    events = [
+        {"type": "replenish", "occurred_at": t0.isoformat(), "cassettes": small},
+        {"type": "dispense", "occurred_at": (t0 + timedelta(hours=1)).isoformat(), "amount_cents": 1_000_000},
+        {"type": "dispense", "occurred_at": (t0 + timedelta(hours=2)).isoformat(), "amount_cents": 600_000},  # KES 4,000 left
+        {"type": "replenish", "occurred_at": (t0 + timedelta(hours=10)).isoformat(), "cassettes": CASSETTES},
+        {"type": "dispense", "occurred_at": (t0 + timedelta(hours=11)).isoformat(), "amount_cents": 100_000},
+    ]
+    assert post_events(client, "ATM-1", key, events).status_code == 200
+
+    # The window starts after the first refill, so it is found by looking back.
+    with client.app.state.sessionmaker() as session:
+        withdrawals, empty = cash_history(session, "ATM-1", t0 + timedelta(minutes=30), now(), 500_000)
+    assert len(withdrawals) == 3
+    assert [(a - t0, b - t0) for a, b in empty] == [(timedelta(hours=2), timedelta(hours=10))]
+
+
+def test_fitted_model_is_reused_until_refit_interval(client, register):
+    key = register()
+    t = now().replace(minute=0, second=0, microsecond=0)
+    events = [
+        {"type": "dispense", "occurred_at": (t - timedelta(hours=h) + timedelta(minutes=30)).isoformat(), "amount_cents": 100_000}
+        for h in range(2, 7 * 24 + 1)
+    ]
+    events.append(heartbeat(now()))
+    post_events(client, "ATM-1", key, events)
+    first = client.get("/api/v1/atms/ATM-1/forecast", headers=ADMIN).json()
+
+    # A burst of withdrawals changes the demand pattern...
+    burst = [{"type": "dispense", "occurred_at": (t - timedelta(minutes=30)).isoformat(), "amount_cents": 5_000_000}]
+    post_events(client, "ATM-1", key, burst + [heartbeat(now())])
+    cached = client.get("/api/v1/atms/ATM-1/forecast", headers=ADMIN).json()
+    assert cached["expected_demand_cycle_cents"] == first["expected_demand_cycle_cents"]
+
+    # ...which shows up once the model is refitted.
+    client.app.state.settings.forecast_refit_minutes = 0
+    refitted = client.get("/api/v1/atms/ATM-1/forecast", headers=ADMIN).json()
+    assert refitted["expected_demand_cycle_cents"] > first["expected_demand_cycle_cents"]

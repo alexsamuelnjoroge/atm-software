@@ -1,14 +1,137 @@
 import { Link, useParams } from "react-router-dom";
-import { api } from "../api";
+import { api, type Backtest, type SpecialDay } from "../api";
 import { AlertList } from "../components/AlertList";
 import { CashMeter } from "../components/CashMeter";
-import { ForecastChart } from "../components/ForecastChart";
+import { ForecastChart, type ChartBand } from "../components/ForecastChart";
 import { StatTile } from "../components/StatTile";
 import { StatusBadge } from "../components/StatusBadge";
-import { dateTime, displayTimeZone, fromNow, money, moneyCompact, percent, timeAgo, titleCase } from "../format";
+import {
+  calendarDay,
+  dateTime,
+  demandChange,
+  displayTimeZone,
+  fromNow,
+  money,
+  moneyCompact,
+  percent,
+  timeAgo,
+  titleCase,
+} from "../format";
 import { usePolling } from "../hooks";
 import { healthOf } from "../status";
 import { PageState } from "./Overview";
+
+interface CalendarGroup {
+  kind: SpecialDay["kind"];
+  firstDay: string;
+  lastDay: string;
+  label: string;
+  factor: number;
+  start: number;
+  end: number;
+}
+
+/** Joins consecutive salary days into one span; holidays and eves stay separate. */
+function groupSpecialDays(days: SpecialDay[]): CalendarGroup[] {
+  const groups: CalendarGroup[] = [];
+  for (const d of days) {
+    const start = Date.parse(d.starts_at);
+    const end = Date.parse(d.ends_at);
+    const last = groups[groups.length - 1];
+    if (last && d.kind === "payday" && last.kind === "payday" && last.end === start) {
+      last.end = end;
+      last.lastDay = d.day;
+      continue;
+    }
+    groups.push({ kind: d.kind, firstDay: d.day, lastDay: d.day, label: d.label, factor: d.factor, start, end });
+  }
+  return groups;
+}
+
+const SHORT_LABEL: Record<SpecialDay["kind"], string> = { holiday: "Holiday", holiday_eve: "Eve", payday: "Salary" };
+
+function toBands(groups: CalendarGroup[]): ChartBand[] {
+  return groups.map((g) => ({ start: g.start, end: g.end, label: g.label, shortLabel: SHORT_LABEL[g.kind] }));
+}
+
+function CalendarEffects({ groups, cycleDays }: { groups: CalendarGroup[]; cycleDays: number }) {
+  return (
+    <div className="card">
+      <h2>Calendar effects</h2>
+      <p className="muted small">
+        Salary days and public holidays in the next {cycleDays} days, with the demand change this ATM has shown on
+        similar days.
+      </p>
+      {groups.length ? (
+        <ul className="plain-list">
+          {groups.map((g) => (
+            <li key={g.start} className="row-between">
+              <span>
+                {g.label}
+                <span className="muted small">
+                  {" · "}
+                  {calendarDay(g.firstDay)}
+                  {g.lastDay !== g.firstDay && ` – ${calendarDay(g.lastDay)}`}
+                </span>
+              </span>
+              <span className="num">
+                {g.factor === 1 ? <span className="muted small">No history yet</span> : `${demandChange(g.factor)} demand`}
+              </span>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="muted">No salary days or public holidays coming up.</p>
+      )}
+    </div>
+  );
+}
+
+function biasSentence(bias: number | null): string {
+  if (bias == null) return "";
+  if (Math.abs(bias) < 0.02) return "Forecasts were neither high nor low on average.";
+  return `Forecasts ran ${percent(Math.abs(bias))} ${bias > 0 ? "high" : "low"} on average.`;
+}
+
+function ForecastAccuracy({ data, loading, error }: { data?: Backtest; loading: boolean; error?: string }) {
+  const names: Record<number, string> = { 24: "Next 24 hours", 168: "Next 7 days" };
+  const scored = data?.horizons.filter((h) => h.wape != null) ?? [];
+  const week = data?.horizons.find((h) => h.horizon_hours === 168);
+  const excluded = data?.horizons.find((h) => h.horizon_hours === 24)?.excluded_hours ?? 0;
+  return (
+    <div className="card">
+      <h2>Forecast accuracy</h2>
+      <p className="muted small">
+        Each day's forecast over the past {data?.days ?? 28} days, compared with actual withdrawals.
+      </p>
+      {!data ? (
+        <p className="muted">{error ? `Couldn't load: ${error}` : loading ? "Checking past forecasts…" : ""}</p>
+      ) : scored.length ? (
+        <>
+          <dl className="accuracy">
+            {scored.map((h) => (
+              <div key={h.horizon_hours}>
+                <dt>{names[h.horizon_hours] ?? `Next ${h.horizon_hours} h`}, average error</dt>
+                <dd>{percent(h.wape!)}</dd>
+                {h.baseline_wape != null && (
+                  <span className="compare muted small">
+                    {percent(h.baseline_wape)} without calendar effects · {h.origins} forecasts
+                  </span>
+                )}
+              </div>
+            ))}
+          </dl>
+          <p className="muted small">
+            {biasSentence(week?.bias ?? scored[0].bias)}
+            {excluded > 0 && ` ${excluded} hours when the ATM was out of cash aren't counted.`}
+          </p>
+        </>
+      ) : (
+        <p className="muted">Not enough history yet. Accuracy appears after about two weeks of withdrawals.</p>
+      )}
+    </div>
+  );
+}
 
 export function AtmDetail() {
   const { id = "" } = useParams();
@@ -24,8 +147,12 @@ export function AtmDetail() {
     [id],
   );
 
+  // Replaying past forecasts is slow and changes daily, so refresh it rarely.
+  const accuracy = usePolling(() => api.backtest(id), [id], 15 * 60_000);
+
   if (!data) return <PageState loading={loading} error={error} />;
   const { atm, forecast, alerts } = data;
+  const calendar = groupSpecialDays(forecast.special_days);
   const open = alerts.filter((a) => !a.resolved_at);
   const resolved = alerts.filter((a) => a.resolved_at);
   const cashRatio = atm.capacity_cents ? atm.cash_cents / atm.capacity_cents : 0;
@@ -72,10 +199,19 @@ export function AtmDetail() {
       <section className="card">
         <h2>Projected cash on hand</h2>
         <p className="muted small">
-          Based on {Math.round(forecast.history_hours / 24)} days of withdrawals, assuming no refill. Times in{" "}
-          {displayTimeZone()}.
+          Based on {Math.round(forecast.history_hours / 24)} days of withdrawals, assuming no refill. Shaded days are
+          salary days or holidays. Times in {displayTimeZone()}.
         </p>
-        <ForecastChart projection={forecast.projection} cashoutAt={forecast.predicted_cashout_at} />
+        <ForecastChart
+          projection={forecast.projection}
+          cashoutAt={forecast.predicted_cashout_at}
+          bands={toBands(calendar)}
+        />
+      </section>
+
+      <section className="split even">
+        <CalendarEffects groups={calendar} cycleDays={forecast.replenishment_cycle_days} />
+        <ForecastAccuracy data={accuracy.data} loading={accuracy.loading} error={accuracy.error} />
       </section>
 
       <section className="split even">

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Annotated, Literal, Union
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
@@ -120,6 +120,15 @@ class CashPointRead(BaseModel):
     cash_cents: int
 
 
+class SpecialDayRead(BaseModel):
+    day: date = Field(description="Local calendar date.")
+    kind: Literal["holiday", "holiday_eve", "payday"]
+    label: str
+    factor: float = Field(description="Learned demand multiplier for this kind of day.")
+    starts_at: datetime
+    ends_at: datetime
+
+
 class ForecastRead(BaseModel):
     atm_id: str
     generated_at: datetime
@@ -136,6 +145,30 @@ class ForecastRead(BaseModel):
     projection: list[CashPointRead] = Field(
         description="Expected cash on hand, hourly, until cash-out or 7 days ahead."
     )
+    day_factors: dict[str, float] = Field(
+        description="Learned demand multiplier per kind of day, relative to a normal day."
+    )
+    special_days: list[SpecialDayRead] = Field(
+        description="Salary days and holidays within the replenishment cycle."
+    )
+
+
+class BacktestHorizonRead(BaseModel):
+    horizon_hours: int
+    origins: int = Field(description="Number of past forecasts compared.")
+    actual_cents: int
+    excluded_hours: int = Field(description="Hours skipped because the ATM was out of cash.")
+    wape: float | None = Field(description="Total absolute error / total actual withdrawals.")
+    bias: float | None = Field(description="Total (forecast - actual) / total actual; positive = over-forecast.")
+    baseline_wape: float | None = Field(description="WAPE of the same model without calendar effects.")
+    baseline_bias: float | None
+
+
+class BacktestRead(BaseModel):
+    atm_id: str
+    generated_at: datetime
+    days: int
+    horizons: list[BacktestHorizonRead]
 
 
 class ReplenishmentItem(BaseModel):

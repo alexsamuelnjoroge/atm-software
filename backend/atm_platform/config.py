@@ -1,3 +1,5 @@
+from datetime import date
+
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 DEFAULT_ADMIN_TOKEN = "dev-admin-token"
@@ -26,6 +28,20 @@ class Settings(BaseSettings):
     cashout_warning_hours: float = 24.0
     # How much withdrawal history the forecaster uses.
     forecast_history_days: int = 56
+    # Public holiday rules for demand forecasting: "KE" for Kenya, or "" for none.
+    holiday_country: str = "KE"
+    # Extra gazetted holidays (e.g. Idd-ul-Fitr), as a JSON list of dates:
+    # ATM_EXTRA_HOLIDAYS='["2026-03-20"]'
+    extra_holidays: list[date] = []
+    # Month-end salary window, inclusive, wrapping into the next month.
+    payday_start_day: int = 25
+    payday_end_day: int = 2
+    # Below this much cash an ATM can't serve most withdrawals; those periods
+    # are left out of forecast training. Default KES 5,000.
+    out_of_cash_below_cents: int = 500_000
+    # Fitted demand models are reused for this long; cash projections always
+    # use the latest cash on hand. 0 refits on every request.
+    forecast_refit_minutes: int = 15
     # Days between cash replenishments, used for the recommended load.
     replenishment_cycle_days: int = 7
     # Recommended loads are rounded up to this amount (cents). Default KES 10,000.

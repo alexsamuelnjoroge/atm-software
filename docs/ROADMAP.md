@@ -9,8 +9,12 @@ Each phase ends with something we can demo to a prospective customer.
 - [x] Fleet simulator with backfill and live streaming
 - [x] Kenya defaults: KES, Africa/Nairobi time, Kenyan note mix and sites in the simulator
 - [ ] Record failed and unmet withdrawals as a distinct event
-- [ ] Kenyan public holidays and month-end salary days as forecast features
-- [ ] Measure forecast accuracy (backtesting against held-out weeks)
+- [x] Kenyan public holidays and month-end salary days as forecast features
+- [x] Measure forecast accuracy (daily backtest, shown on each ATM's page)
+- [x] Leave out-of-cash periods out of forecast training (rebuilt from refills and withdrawals)
+- [ ] Learn holiday effects from a longer history (store daily totals, not just 8 weeks of withdrawals)
+- [ ] Leave offline and dispenser-fault periods out of training too (needs a device-state history)
+- [ ] Backtest on real bank data before quoting accuracy to customers
 
 **Demo:** "Here are your 12 ATMs. These 2 will run out of cash before Friday's
 cash-in-transit run, and this one has had a card reader fault for 3 hours."

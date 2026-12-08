@@ -5,14 +5,31 @@ from __future__ import annotations
 import hashlib
 import hmac
 import secrets
+import weakref
 from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import datetime, timedelta
+from functools import lru_cache
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import func, select
+from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 
+from .calendars import DemandCalendar, calendar_from_settings
 from .config import Settings
-from .forecasting import CashForecast, forecast_cash
+from .forecasting import (
+    BacktestResult,
+    CashForecast,
+    DemandModel,
+    Interval,
+    Withdrawal,
+    backtest,
+    fit_demand_model,
+    history_start_for,
+    forecast_from_model,
+    unavailable_hours,
+)
 from .models import Alert, Atm, Cassette, CashMovement
 from .schemas import AtmRead, CassetteState, DispenseEvent, HeartbeatEvent, ReplenishEvent
 
@@ -133,22 +150,130 @@ def ingest_events(
 
 # ---------- Forecasting ----------
 
-def compute_forecast(session: Session, settings: Settings, atm: Atm, now: datetime) -> CashForecast:
-    since = now - timedelta(days=settings.forecast_history_days)
-    rows = session.execute(
-        select(CashMovement.occurred_at, CashMovement.amount_cents).where(
-            CashMovement.atm_id == atm.id,
-            CashMovement.kind == "dispense",
-            CashMovement.occurred_at >= since,
-            CashMovement.occurred_at < now,
+def demand_calendar(settings: Settings) -> DemandCalendar:
+    return _calendar(
+        settings.holiday_country, tuple(settings.extra_holidays), settings.payday_start_day, settings.payday_end_day
+    )
+
+
+@lru_cache(maxsize=8)
+def _calendar(country: str, extra: tuple, start_day: int, end_day: int) -> DemandCalendar:
+    return calendar_from_settings(country, extra, start_day, end_day)
+
+
+def cash_history(
+    session: Session, atm_id: str, start: datetime, end: datetime, out_of_cash_below_cents: int
+) -> tuple[list[Withdrawal], list[Interval]]:
+    """Withdrawals in [start, end), and the periods when the ATM was out of cash.
+
+    Cash on hand is rebuilt from the records: a replenish event reports the
+    full cassette contents after the visit, and each withdrawal lowers it.
+    Before the first refill we can see, the level is unknown, so no period
+    is marked; we start from the last refill before `start` when there is one.
+    """
+    last_refill = session.execute(
+        select(func.max(CashMovement.occurred_at)).where(
+            CashMovement.atm_id == atm_id,
+            CashMovement.kind == "replenish",
+            CashMovement.occurred_at < start,
         )
+    ).scalar()
+    rows = session.execute(
+        select(CashMovement.occurred_at, CashMovement.kind, CashMovement.amount_cents)
+        .where(
+            CashMovement.atm_id == atm_id,
+            CashMovement.occurred_at >= (last_refill or start),
+            CashMovement.occurred_at < end,
+        )
+        .order_by(CashMovement.occurred_at, CashMovement.id)
     ).all()
-    return forecast_cash(
-        withdrawals=[(ts, amount) for ts, amount in rows],
-        history_start=since,
+
+    withdrawals: list[Withdrawal] = []
+    empty: list[Interval] = []
+    level: int | None = None
+    empty_since: datetime | None = None
+    for ts, kind, amount in rows:
+        if kind == "replenish":
+            if empty_since is not None:
+                empty.append((empty_since, ts))
+                empty_since = None
+            level = amount
+            continue
+        if ts >= start:
+            withdrawals.append((ts, amount))
+        if level is not None:
+            level -= amount
+            if level < out_of_cash_below_cents and empty_since is None:
+                empty_since = ts
+    if empty_since is not None:
+        empty.append((empty_since, end))
+    return withdrawals, empty
+
+
+@dataclass(frozen=True)
+class FittedModel:
+    model: DemandModel
+    history_hours: int
+    fitted_at: datetime
+
+
+# Fitted models per database and ATM. Weakly keyed by engine, so separate
+# apps (and test databases) never share entries. In-process only: with
+# several API workers each keeps its own, which is fine for a cache.
+_fitted: weakref.WeakKeyDictionary[Engine, dict[str, FittedModel]] = weakref.WeakKeyDictionary()
+
+
+def fitted_model(session: Session, settings: Settings, atm: Atm, now: datetime) -> FittedModel:
+    """The ATM's demand model, refitted at most every forecast_refit_minutes."""
+    cache = _fitted.setdefault(session.get_bind(), {})
+    hit = cache.get(atm.id)
+    max_age = timedelta(minutes=settings.forecast_refit_minutes)
+    if hit is not None and timedelta(0) <= now - hit.fitted_at < max_age:
+        return hit
+
+    tz = ZoneInfo(settings.timezone)
+    since = now - timedelta(days=settings.forecast_history_days)
+    withdrawals, empty = cash_history(session, atm.id, since, now, settings.out_of_cash_below_cents)
+    model, hours = fit_demand_model(
+        withdrawals,
+        history_start_for(withdrawals, since, tz),
+        now,
+        tz,
+        demand_calendar(settings),
+        unavailable=unavailable_hours(empty, tz),
+    )
+    fitted = FittedModel(model, hours, now)
+    cache[atm.id] = fitted
+    return fitted
+
+
+def compute_forecast(session: Session, settings: Settings, atm: Atm, now: datetime) -> CashForecast:
+    fitted = fitted_model(session, settings, atm, now)
+    return forecast_from_model(
+        fitted.model,
+        fitted.history_hours,
         now=now,
         cash_on_hand_cents=atm.cash_cents,
         capacity_cents=atm.capacity_cents,
         cycle_days=settings.replenishment_cycle_days,
         load_rounding_cents=settings.load_rounding_cents,
+    )
+
+
+def compute_backtest(session: Session, settings: Settings, atm: Atm, now: datetime, days: int) -> list[BacktestResult]:
+    """Replays daily forecasts over the last `days` days (needs extra history
+    before that window to train each forecast)."""
+    window_start = now - timedelta(days=days)
+    since = window_start - timedelta(days=settings.forecast_history_days)
+    withdrawals, empty = cash_history(session, atm.id, since, now, settings.out_of_cash_below_cents)
+    return backtest(
+        withdrawals,
+        since,
+        now,
+        tz=ZoneInfo(settings.timezone),
+        calendar=demand_calendar(settings),
+        unavailable=empty,
+        history_days=settings.forecast_history_days,
+        min_history_days=7,
+        window_start=window_start,
     )

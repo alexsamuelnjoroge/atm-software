@@ -19,6 +19,8 @@ from .schemas import (
     AtmCreate,
     AtmCreated,
     AtmRead,
+    BacktestHorizonRead,
+    BacktestRead,
     EventBatch,
     EventBatchResult,
     FleetSummary,
@@ -28,6 +30,7 @@ from .schemas import (
 )
 from .services import (
     atm_to_read,
+    compute_backtest,
     compute_forecast,
     hash_api_key,
     ingest_events,
@@ -85,6 +88,26 @@ def get_forecast(atm_id: str, session: Session = Depends(get_session), settings:
     atm = _get_atm(session, atm_id)
     forecast = compute_forecast(session, settings, atm, utcnow())
     return ForecastRead(atm_id=atm.id, replenishment_cycle_days=settings.replenishment_cycle_days, **asdict(forecast))
+
+
+@router.get("/atms/{atm_id}/forecast/backtest", response_model=BacktestRead, dependencies=admin)
+def get_backtest(
+    atm_id: str,
+    days: int = Query(28, ge=7, le=180, description="How many past days of daily forecasts to replay."),
+    session: Session = Depends(get_session),
+    settings: Settings = Depends(get_settings),
+):
+    """How accurate this ATM's forecasts have been: replays a forecast at each
+    past local midnight and compares it with actual withdrawals."""
+    atm = _get_atm(session, atm_id)
+    now = utcnow()
+    results = compute_backtest(session, settings, atm, now, days)
+    return BacktestRead(
+        atm_id=atm.id,
+        generated_at=now,
+        days=days,
+        horizons=[BacktestHorizonRead(**asdict(r)) for r in results],
+    )
 
 
 # ---------- Telemetry (ATMs) ----------

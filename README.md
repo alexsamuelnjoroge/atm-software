@@ -74,7 +74,12 @@ curl -H "Authorization: Bearer dev-admin-token" http://127.0.0.1:8000/api/v1/fle
 curl -H "Authorization: Bearer dev-admin-token" http://127.0.0.1:8000/api/v1/alerts
 curl -H "Authorization: Bearer dev-admin-token" http://127.0.0.1:8000/api/v1/atms/ATM-0002/forecast
 curl -H "Authorization: Bearer dev-admin-token" "http://127.0.0.1:8000/api/v1/fleet/replenishment-plan?within_hours=48"
+curl -H "Authorization: Bearer dev-admin-token" "http://127.0.0.1:8000/api/v1/atms/ATM-0002/forecast/backtest?days=28"
 ```
+
+The backtest needs history from before the window it scores, so for
+meaningful numbers backfill more than the default 28 days, e.g.
+`--backfill-days 84`.
 
 To start over, stop the server and delete `backend/atm_platform.db` and
 `backend/.simulator_keys.json`.
@@ -93,3 +98,7 @@ The most important ones:
 | `ATM_DATABASE_URL` | `sqlite:///./atm_platform.db` | Use PostgreSQL in production |
 | `ATM_OFFLINE_AFTER_SECONDS` | `300` | No contact for this long marks an ATM offline |
 | `ATM_CASHOUT_WARNING_HOURS` | `24` | How early to warn about a predicted cash-out |
+| `ATM_HOLIDAY_COUNTRY` | `KE` | Statutory holiday rules for forecasting; empty for none |
+| `ATM_EXTRA_HOLIDAYS` | `[]` | Gazetted extra holidays, e.g. `'["2026-03-20"]'` for Idd-ul-Fitr |
+| `ATM_PAYDAY_START_DAY` / `ATM_PAYDAY_END_DAY` | `25` / `2` | Month-end salary window, wrapping into the next month |
+| `ATM_OUT_OF_CASH_BELOW_CENTS` | `500000` | Below KES 5,000 an ATM counts as out of cash for forecasting |
