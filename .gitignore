@@ -50,3 +50,9 @@ modules.order
 Module.symvers
 Mkfile.old
 dkms.conf
+
+# ATM program data and build output
+atm_data.txt
+atm_data.txt.tmp
+atm
+atm.exe
