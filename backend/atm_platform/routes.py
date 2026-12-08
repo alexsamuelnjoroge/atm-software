@@ -23,6 +23,8 @@ from .schemas import (
     EventBatchResult,
     FleetSummary,
     ForecastRead,
+    ReplenishmentItem,
+    ReplenishmentPlan,
 )
 from .services import (
     atm_to_read,
@@ -145,6 +147,8 @@ def fleet_summary(session: Session = Depends(get_session), settings: Settings = 
         if alert.kind == "cashout_risk":
             at_risk.add(alert.atm_id)
     return FleetSummary(
+        currency=settings.currency,
+        timezone=settings.timezone,
         total_atms=len(atms),
         online=online,
         offline=len(atms) - online,
@@ -153,4 +157,55 @@ def fleet_summary(session: Session = Depends(get_session), settings: Settings = 
         total_capacity_cents=sum(a.capacity_cents for a in atms),
         atms_at_cashout_risk=len(at_risk),
         open_alerts=alerts_by_severity,
+    )
+
+
+@router.get("/fleet/replenishment-plan", response_model=ReplenishmentPlan, dependencies=admin)
+def replenishment_plan(
+    within_hours: float = Query(default=48, gt=0, le=24 * 14),
+    session: Session = Depends(get_session),
+    settings: Settings = Depends(get_settings),
+):
+    """ATMs that need cash within the window, most urgent first, with how much
+    to add so each holds its recommended load for the next cycle."""
+    now = utcnow()
+    items = []
+    for atm in session.scalars(select(Atm).options(selectinload(Atm.cassettes))):
+        if atm.capacity_cents == 0:
+            continue  # no cassette data yet
+        fc = compute_forecast(session, settings, atm, now)
+        cash = atm.cash_cents
+        if cash == 0:
+            reason = "out_of_cash"
+        elif fc.hours_until_cashout is not None and fc.hours_until_cashout <= within_hours:
+            reason = "cashout_risk"
+        elif cash / atm.capacity_cents < settings.low_cash_ratio:
+            reason = "low_cash"
+        else:
+            continue
+        to_add = max(0, fc.recommended_load_cents - cash)
+        if to_add == 0 and reason != "out_of_cash":
+            continue  # low, but already holds enough for its expected demand
+        items.append(
+            ReplenishmentItem(
+                atm_id=atm.id,
+                name=atm.name,
+                site_type=atm.site_type,
+                reason=reason,
+                cash_cents=cash,
+                capacity_cents=atm.capacity_cents,
+                predicted_cashout_at=fc.predicted_cashout_at,
+                hours_until_cashout=fc.hours_until_cashout,
+                recommended_load_cents=fc.recommended_load_cents,
+                amount_to_add_cents=to_add,
+            )
+        )
+
+    items.sort(key=lambda i: (i.hours_until_cashout is None, i.hours_until_cashout or 0, i.cash_cents))
+    return ReplenishmentPlan(
+        generated_at=now,
+        within_hours=within_hours,
+        currency=settings.currency,
+        items=items,
+        total_to_add_cents=sum(i.amount_to_add_cents for i in items),
     )

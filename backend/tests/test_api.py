@@ -170,3 +170,38 @@ def test_empty_atm_raises_critical_cashout_alert(client, register):
     alert = open_alerts(client, "ATM-1")["cashout_risk"]
     assert alert["severity"] == "critical"
     assert alert["message"] == "ATM is out of cash."
+
+
+def test_replenishment_plan_lists_urgent_atms_first(client, register):
+    t = now().replace(minute=0, second=0, microsecond=0)
+    demand = [
+        {"type": "dispense", "occurred_at": (t - timedelta(hours=h) + timedelta(minutes=30)).isoformat(),
+         "amount_cents": 100_000}
+        for h in range(1, 7 * 24 + 1)
+    ]  # 1,000.00 every hour for a week
+
+    # ATM-1: 30,000.00 left, about 30 h. ATM-2: 10,000.00 left, about 10 h. ATM-3: no demand.
+    for atm_id, cash_count in [("ATM-1", 1000), ("ATM-2", 0), ("ATM-3", 1000)]:
+        key = register(atm_id)
+        cassettes = [{**CASSETTES[0], "count": cash_count}, {**CASSETTES[1], "count": 200}]
+        events = ([] if atm_id == "ATM-3" else demand) + [heartbeat(now(), cassettes=cassettes)]
+        assert post_events(client, atm_id, key, events).status_code == 200
+
+    plan = client.get("/api/v1/fleet/replenishment-plan", params={"within_hours": 48}, headers=ADMIN).json()
+    assert plan["currency"] == "KES"
+    assert [i["atm_id"] for i in plan["items"]] == ["ATM-2", "ATM-1"]
+    first = plan["items"][0]
+    assert first["reason"] == "cashout_risk"
+    assert first["amount_to_add_cents"] == first["recommended_load_cents"] - first["cash_cents"]
+    assert plan["total_to_add_cents"] == sum(i["amount_to_add_cents"] for i in plan["items"])
+
+    narrow = client.get("/api/v1/fleet/replenishment-plan", params={"within_hours": 12}, headers=ADMIN).json()
+    assert [i["atm_id"] for i in narrow["items"]] == ["ATM-2"]
+
+
+def test_forecast_includes_projection(client, register):
+    key = register()
+    post_events(client, "ATM-1", key, [heartbeat(now())])
+    fc = client.get("/api/v1/atms/ATM-1/forecast", headers=ADMIN).json()
+    assert fc["projection"][0]["cash_cents"] == 3_000_000
+    assert len(fc["projection"]) > 1

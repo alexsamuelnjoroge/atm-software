@@ -7,17 +7,20 @@ Each phase ends with something we can demo to a prospective customer.
 - [x] Cash demand forecasting and cash-out prediction
 - [x] Alert engine: offline, device fault, low cash, cash-out risk
 - [x] Fleet simulator with backfill and live streaming
+- [x] Kenya defaults: KES, Africa/Nairobi time, Kenyan note mix and sites in the simulator
 - [ ] Record failed and unmet withdrawals as a distinct event
-- [ ] Per-site time zone and public-holiday calendar in forecasts
+- [ ] Kenyan public holidays and month-end salary days as forecast features
 - [ ] Measure forecast accuracy (backtesting against held-out weeks)
 
 **Demo:** "Here are your 12 ATMs. These 2 will run out of cash before Friday's
 cash-in-transit run, and this one has had a card reader fault for 3 hours."
 
-## Phase 1b — Ops dashboard
-- [ ] React + TypeScript dashboard: fleet map, list, ATM detail, alerts
-- [ ] Replenishment plan: which ATMs to visit, and how much to load in each
+## Phase 1b — Ops dashboard *(first version done)*
+- [x] React + TypeScript dashboard: fleet map, ATM list, ATM detail with forecast chart, alerts
+- [x] Cash plan: which ATMs to refill, and how much to load in each, with CSV export
 - [ ] Operator login (OIDC) and roles (viewer, operator, admin)
+- [ ] Route planning for cash-in-transit crews (group refills by area)
+- [ ] SMS/email notifications for critical alerts (e.g. through Africa's Talking)
 
 ## Phase 2 — Terminal app + accessibility
 - [ ] Kiosk UI: balance, withdrawal, deposit, PIN change

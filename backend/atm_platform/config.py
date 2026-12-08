@@ -9,6 +9,11 @@ class Settings(BaseSettings):
 
     model_config = SettingsConfigDict(env_prefix="ATM_", env_file=".env", extra="ignore")
 
+    # Amounts are stored in minor units (cents) of this currency.
+    currency: str = "KES"
+    # Used for display, alert messages and the simulator's local demand patterns.
+    timezone: str = "Africa/Nairobi"
+
     database_url: str = "sqlite:///./atm_platform.db"
     admin_token: str = DEFAULT_ADMIN_TOKEN
     cors_origins: list[str] = ["http://localhost:5173"]
@@ -23,6 +28,8 @@ class Settings(BaseSettings):
     forecast_history_days: int = 56
     # Days between cash replenishments, used for the recommended load.
     replenishment_cycle_days: int = 7
+    # Recommended loads are rounded up to this amount (cents). Default KES 10,000.
+    load_rounding_cents: int = 1_000_000
     # How often the alert engine runs. 0 disables the background loop.
     alert_check_interval_seconds: int = 30
     # Reject events stamped further than this into the future (clock skew).

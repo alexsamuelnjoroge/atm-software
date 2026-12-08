@@ -4,6 +4,7 @@ ones, updates changed ones and resolves ones whose condition has cleared."""
 from __future__ import annotations
 
 from datetime import datetime
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
@@ -58,7 +59,7 @@ def atm_conditions(
         ):
             hours = forecast.hours_until_cashout
             severity = "critical" if hours <= 6 else "warning"
-            when = forecast.predicted_cashout_at.strftime("%a %H:%M UTC")
+            when = forecast.predicted_cashout_at.astimezone(ZoneInfo(settings.timezone)).strftime("%a %H:%M %Z")
             conditions["cashout_risk"] = (severity, f"Predicted to run out of cash in {hours:.1f} h ({when}).")
 
         ratio = cash / capacity

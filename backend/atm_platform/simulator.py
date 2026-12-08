@@ -22,6 +22,7 @@ import time
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import httpx
 
@@ -51,32 +52,39 @@ class SiteProfile:
 
 
 SITES = {
-    "airport": SiteProfile(240, "airport", 1.15, 3),
-    "mall": SiteProfile(170, "daytime", 1.5, 4),
-    "transit": SiteProfile(190, "daytime", 0.7, 4),
-    "office": SiteProfile(130, "office", 0.25, 5),
-    "rural": SiteProfile(40, "daytime", 0.9, 7),
+    "airport": SiteProfile(180, "airport", 1.15, 3),
+    "mall": SiteProfile(130, "daytime", 1.5, 4),
+    "transit": SiteProfile(120, "daytime", 0.7, 3),
+    "office": SiteProfile(100, "office", 0.25, 5),
+    "rural": SiteProfile(35, "daytime", 0.9, 7),
 }
 
+# Simulated Kenyan sites: (name, site type, latitude, longitude). Locations are
+# approximate and the ATMs are fictional; no real bank or operator is implied.
 NAMED_SITES = [
-    ("Central Station", "transit"),
-    ("Airport Terminal 1", "airport"),
-    ("Riverside Mall", "mall"),
-    ("Harbour Office Park", "office"),
-    ("Hillview Village", "rural"),
-    ("Airport Terminal 2", "airport"),
-    ("Market Square Mall", "mall"),
-    ("North Bus Terminal", "transit"),
-    ("Tech Park Tower", "office"),
-    ("Lakeside Village", "rural"),
-    ("Westgate Mall", "mall"),
-    ("University Campus", "transit"),
+    ("Nairobi CBD, Kenyatta Ave", "transit", -1.2864, 36.8172),
+    ("JKIA Terminal 1A", "airport", -1.3192, 36.9278),
+    ("Westlands Shopping Centre", "mall", -1.2648, 36.8040),
+    ("Upper Hill Offices", "office", -1.2995, 36.8150),
+    ("Kajiado Town", "rural", -1.8524, 36.7768),
+    ("Mombasa, Moi Ave", "transit", -4.0620, 39.6720),
+    ("Moi Intl Airport, Mombasa", "airport", -4.0348, 39.5942),
+    ("Kisumu Town Centre", "transit", -0.1022, 34.7617),
+    ("Nakuru Shopping Centre", "mall", -0.2833, 36.0667),
+    ("Thika Road, Roysambu", "mall", -1.2190, 36.8880),
+    ("Gigiri Office Park", "office", -1.2340, 36.8030),
+    ("Naivasha Town", "rural", -0.7167, 36.4333),
 ]
 
-# (amount in cents, relative frequency)
-WITHDRAWAL_AMOUNTS = [(2000, 12), (4000, 15), (6000, 13), (10000, 25), (20000, 20), (30000, 8), (50000, 7)]
-# (position, denomination in cents, capacity in notes) -> $150,000 total capacity
-CASSETTE_LAYOUT = [(1, 2000, 2500), (2, 5000, 1000), (3, 10000, 500)]
+# (amount in cents, relative frequency). KES 500 to KES 40,000.
+WITHDRAWAL_AMOUNTS = [
+    (50_000, 8), (100_000, 15), (200_000, 15), (300_000, 10),
+    (500_000, 20), (1_000_000, 18), (2_000_000, 10), (4_000_000, 4),
+]
+# (position, denomination in cents, capacity in notes): KES 1,000 / 500 / 200
+# notes, KES 3.8M total capacity.
+CASSETTE_LAYOUT = [(1, 100_000, 2500), (2, 50_000, 2000), (3, 20_000, 1500)]
+LOCAL_TZ = ZoneInfo("Africa/Nairobi")
 DEVICES = ("dispenser", "card_reader", "pin_pad", "receipt_printer")
 
 FAULT_PROBABILITY_PER_MINUTE = 0.004 / 60   # about one fault per ATM every 10 days
@@ -148,10 +156,13 @@ class SimAtm:
     @classmethod
     def create(cls, index: int, start: datetime, rng: random.Random, center: tuple[float, float]) -> SimAtm:
         if index < len(NAMED_SITES):
-            name, site_type = NAMED_SITES[index]
+            name, site_type, lat, lon = NAMED_SITES[index]
+            spread = 0.005
         else:
             site_type = rng.choice(list(SITES))
             name = f"{site_type.title()} Site {index + 1}"
+            lat, lon = center
+            spread = 0.1
         cassettes = [
             {"position": p, "denomination_cents": d, "capacity": cap, "count": int(cap * rng.uniform(0.5, 1.0))}
             for p, d, cap in CASSETTE_LAYOUT
@@ -161,8 +172,8 @@ class SimAtm:
             atm_id=f"ATM-{index + 1:04d}",
             name=name,
             site_type=site_type,
-            latitude=round(center[0] + rng.uniform(-0.15, 0.15), 6),
-            longitude=round(center[1] + rng.uniform(-0.15, 0.15), 6),
+            latitude=round(lat + rng.uniform(-spread, spread), 6),
+            longitude=round(lon + rng.uniform(-spread, spread), 6),
             rng=rng,
             cassettes=cassettes,
             next_replenish=start + timedelta(hours=rng.uniform(0, every * 24)),
@@ -191,16 +202,19 @@ class SimAtm:
 
     def _withdrawals_per_minute(self, t: datetime) -> float:
         p = self.profile
+        local = t.astimezone(LOCAL_TZ)  # people withdraw on local time
         daily = p.daily_withdrawals
-        if t.weekday() >= 5:
+        if local.weekday() >= 5:
             daily *= p.weekend_factor
-        if t.day >= 25 or t.day <= 2:
+        if local.day >= 25 or local.day <= 2:  # month-end salaries
             daily *= PAYDAY_FACTOR
-        return daily * HOURLY_CURVES[p.curve][t.hour] / 24 / 60
+        return daily * HOURLY_CURVES[p.curve][local.hour] / 24 / 60
 
     def _schedule_next_replenish(self, t: datetime) -> datetime:
-        day = (t + timedelta(days=self.profile.replenish_every_days)).replace(hour=9, minute=0, second=0, microsecond=0)
-        return day + timedelta(minutes=self.rng.randint(0, 180))
+        """Next cash-in-transit visit: 9:00-12:00 local time, N days from now."""
+        local = (t + timedelta(days=self.profile.replenish_every_days)).astimezone(LOCAL_TZ)
+        visit = local.replace(hour=9, minute=0, second=0, microsecond=0) + timedelta(minutes=self.rng.randint(0, 180))
+        return visit.astimezone(timezone.utc)
 
     def _dispense(self, amount: int) -> bool:
         plan = make_change(amount, self.cassettes)
@@ -334,7 +348,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--backfill-days", type=int, default=28, help="days of history for new ATMs (default 28)")
     parser.add_argument("--live", action="store_true", help="keep streaming in real time after the backfill")
     parser.add_argument("--seed", type=int, default=42)
-    parser.add_argument("--center", type=_parse_center, default=(40.7128, -74.0060), help="map center as LAT,LON")
+    parser.add_argument("--center", type=_parse_center, default=(-1.2921, 36.8219),
+                        help="center for ATMs beyond the 12 named sites, as LAT,LON (default Nairobi)")
     parser.add_argument("--keys-file", type=Path, default=Path(".simulator_keys.json"))
     args = parser.parse_args(argv)
 
@@ -366,10 +381,10 @@ def main(argv: list[str] | None = None) -> int:
             if sim.outage_until is None:  # report in now, unless mid-outage
                 events.append(sim.heartbeat(datetime.now(timezone.utc)))
             client.send(sim.atm_id, keys[sim.atm_id], events)
-            print(f"{sim.atm_id} {sim.name:<22} backfilled {len(events):>6} events, "
-                  f"dispensed ${sim.dispensed_cents / 100:>10,.0f}, {sim.failed_withdrawals} failed withdrawals")
+            print(f"{sim.atm_id} {sim.name:<26} backfilled {len(events):>6} events, "
+                  f"dispensed KES {sim.dispensed_cents / 100:>12,.0f}, {sim.failed_withdrawals} failed withdrawals")
         else:
-            print(f"{sim.atm_id} {sim.name:<22} {'registered' if is_new else 'reconnected'}")
+            print(f"{sim.atm_id} {sim.name:<26} {'registered' if is_new else 'reconnected'}")
 
     print("Alert evaluation:", client.evaluate_alerts())
 

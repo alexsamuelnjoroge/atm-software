@@ -150,4 +150,5 @@ def compute_forecast(session: Session, settings: Settings, atm: Atm, now: dateti
         cash_on_hand_cents=atm.cash_cents,
         capacity_cents=atm.capacity_cents,
         cycle_days=settings.replenishment_cycle_days,
+        load_rounding_cents=settings.load_rounding_cents,
     )

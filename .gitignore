@@ -68,3 +68,8 @@ __pycache__/
 # Platform local data
 *.db
 .simulator_keys.json
+
+# Node
+node_modules/
+dist/
+.env.local

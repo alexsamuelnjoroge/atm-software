@@ -115,6 +115,11 @@ class EventBatchResult(BaseModel):
 
 # ---------- Forecasts, alerts, fleet ----------
 
+class CashPointRead(BaseModel):
+    at: datetime
+    cash_cents: int
+
+
 class ForecastRead(BaseModel):
     atm_id: str
     generated_at: datetime
@@ -128,6 +133,30 @@ class ForecastRead(BaseModel):
     hours_until_cashout: float | None
     recommended_load_cents: int = Field(description="Total cash the ATM should hold after the next replenishment.")
     confidence: Literal["low", "medium", "high"]
+    projection: list[CashPointRead] = Field(
+        description="Expected cash on hand, hourly, until cash-out or 7 days ahead."
+    )
+
+
+class ReplenishmentItem(BaseModel):
+    atm_id: str
+    name: str
+    site_type: str
+    reason: Literal["out_of_cash", "cashout_risk", "low_cash"]
+    cash_cents: int
+    capacity_cents: int
+    predicted_cashout_at: datetime | None
+    hours_until_cashout: float | None
+    recommended_load_cents: int
+    amount_to_add_cents: int
+
+
+class ReplenishmentPlan(BaseModel):
+    generated_at: datetime
+    within_hours: float
+    currency: str
+    items: list[ReplenishmentItem]
+    total_to_add_cents: int
 
 
 class AlertRead(BaseModel):
@@ -150,6 +179,8 @@ class AlertEvaluationResult(BaseModel):
 
 
 class FleetSummary(BaseModel):
+    currency: str
+    timezone: str
     total_atms: int
     online: int
     offline: int

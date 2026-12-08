@@ -109,3 +109,20 @@ def test_recommended_load_is_rounded_and_capped():
 def test_naive_datetimes_are_rejected():
     with pytest.raises(ValueError):
         hour_of_week(datetime(2026, 1, 1))
+
+
+def test_projection_ends_at_cashout():
+    from atm_platform.forecasting import project_cash_curve
+
+    profile = [1000.0] * 168
+    points = project_cash_curve(profile, MONDAY, 2500, hours=48)
+    assert [p.cash_cents for p in points] == [2500, 1500, 500, 0]
+    assert points[-1].at == MONDAY + timedelta(hours=2.5)
+
+
+def test_projection_stops_at_horizon_without_cashout():
+    from atm_platform.forecasting import project_cash_curve
+
+    points = project_cash_curve([0.0] * 168, MONDAY, 2500, hours=5)
+    assert len(points) == 6
+    assert all(p.cash_cents == 2500 for p in points)

@@ -59,8 +59,17 @@ can backfill weeks of history and then stream live. This lets us demo and test
 without bank data, and later replay real customer data through the same API.
 
 ### Ops dashboard (`dashboard/`, React + TypeScript) — *phase 1b*
-A map and list of the fleet, cash levels and predicted cash-out times,
-open alerts, and replenishment planning.
+- **Overview:** headline numbers, a map with every ATM colored by status,
+  open alerts, and every ATM sorted by urgency.
+- **ATM detail:** a projected-cash chart showing when the ATM runs out,
+  plus cassettes, devices and alert history.
+- **Cash plan:** which ATMs to refill within a chosen window and how much to
+  load in each, with CSV export for the cash-in-transit company.
+
+It refreshes every 30 seconds. In development, Vite forwards `/api` to the
+backend, so the browser sees one origin. Map tiles come from OpenStreetMap.
+That suits a pilot; a commercial deployment should use a paid tile provider
+or host its own tiles.
 
 ### Terminal app (`terminal/`, TypeScript kiosk UI) — *phase 2*
 Modern ATMs run an HTML-based kiosk UI on top of a hardware layer. We will
@@ -84,6 +93,34 @@ transactions in a tamper-evident store and forwards them when the link
 returns. The telemetry pipeline already accepts late, out-of-order events,
 so this works with phase 1 unchanged.
 
+## Launch market: Kenya
+
+The platform defaults to Kenyan settings: amounts in KES (stored in cents),
+times in `Africa/Nairobi` (EAT, UTC+3, no daylight saving), and a simulator
+using KES 1,000 / 500 / 200 notes at sites across Nairobi, Mombasa, Kisumu,
+Nakuru and smaller towns. Other markets only need different settings.
+
+Things the Kenyan context changes. **Verify these with local legal and
+industry advisers before relying on them:**
+- **Regulator.** The Central Bank of Kenya (CBK) oversees banks and payment
+  systems, including under the National Payment System Act. Software in the
+  transaction path (phases 2–4) will be reviewed through the partner bank.
+- **Data protection.** The Data Protection Act, 2019 applies to any personal
+  data we handle. We would likely need to register with the Office of the Data
+  Protection Commissioner (ODPC), and banks may require data to stay in Kenya.
+  Fleet & Cash holds no customer data, which keeps phase 1 simple.
+- **Mobile money is the norm.** M-Pesa and bank apps already let customers
+  withdraw cash at some ATMs without a card. Phase 3 should therefore *plug
+  into* mobile money and bank apps (for example through Safaricom's Daraja API
+  and bank APIs) rather than ask customers to install a new app.
+- **Shared ATM networks.** Many Kenyan banks connect ATMs through shared
+  switches. Fleet & Cash is sold per operator, and a shared network is a
+  natural route to many operators at once.
+- **Connectivity and power** are uneven outside the main cities, which makes
+  offline resilience (phase 4) more valuable here than in many markets.
+- **Demand patterns.** Month-end salary days and public holidays drive large
+  spikes; both are on the roadmap as forecast features.
+
 ## Standards we will align with
 - **ISO 8583** — transaction messages between the ATM host and banks/networks.
 - **CEN XFS / XFS4IoT** — the device interface on the ATM.
@@ -101,8 +138,11 @@ so this works with phase 1 unchanged.
 - No card data or PINs are stored in the fleet platform.
 
 ## Known simplifications (phase 1)
-- Demand is modelled in UTC hours; per-site time zones and holiday calendars
-  are on the roadmap.
+- Demand is modelled per hour of the week in UTC. That is exact for Kenya,
+  which has no daylight saving; markets with daylight saving would need
+  per-site local time. Holiday calendars are on the roadmap.
+- The recommended load assumes the refill happens now, not at the next
+  scheduled visit.
 - Cash on hand comes from the latest heartbeat, so it can lag by one
   heartbeat interval.
 - Withdrawals that fail because the ATM is out of cash or broken are not yet

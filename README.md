@@ -2,8 +2,9 @@
 
 Software that tackles four problems ATM operators face today:
 
-1. **Fleet & Cash.** Predicts when each ATM will run out of cash and flags
-   faulty or offline machines before customers notice. *(Phase 1: backend working)*
+1. **Fleet & Cash.** Predicts when each ATM will run out of cash, plans
+   refills, and flags faulty or offline machines before customers notice.
+   *(Phase 1: backend and dashboard working)*
 2. **Accessible terminal.** An ATM interface built for blind, elderly and
    low-literacy users. *(Phase 2)*
 3. **Cardless withdrawal.** Withdraw with a phone and a one-time code, so
@@ -11,7 +12,7 @@ Software that tackles four problems ATM operators face today:
 4. **Offline resilience.** Keep serving customers safely when the link to the
    bank drops. *(Phase 4)*
 
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the design and
+Launch market: **Kenya** (KES, East Africa Time). See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the design and
 [docs/ROADMAP.md](docs/ROADMAP.md) for what's done and what's next.
 
 ## Repository layout
@@ -19,6 +20,7 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the design and
 | Path | What it is |
 |---|---|
 | `backend/` | Platform API (Python, FastAPI): telemetry, forecasting, alerts, fleet simulator |
+| `dashboard/` | Operations dashboard (React, TypeScript, Vite) |
 | `docs/` | Architecture and roadmap |
 | `legacy/atm.c` | The original console ATM program in C, kept for reference |
 
@@ -48,12 +50,30 @@ cd backend
 python -m atm_platform.simulator --atms 12 --backfill-days 28 --live
 ```
 
-Then look at the fleet (the default dev admin token is `dev-admin-token`):
+## Quick start (dashboard)
+
+Requires Node.js 18+. With the backend running:
+
+```sh
+cd dashboard
+npm install
+npm run dev
+```
+
+Open http://localhost:5173 and sign in with the admin token (`dev-admin-token`
+by default). To skip the sign-in screen during development, start it with
+`VITE_DEV_ADMIN_TOKEN=dev-admin-token npm run dev`. If the backend isn't on
+port 8000, set `API_TARGET`, e.g. `API_TARGET=http://127.0.0.1:8765 npm run dev`.
+
+## Using the API directly
+
+The default dev admin token is `dev-admin-token`:
 
 ```sh
 curl -H "Authorization: Bearer dev-admin-token" http://127.0.0.1:8000/api/v1/fleet/summary
 curl -H "Authorization: Bearer dev-admin-token" http://127.0.0.1:8000/api/v1/alerts
 curl -H "Authorization: Bearer dev-admin-token" http://127.0.0.1:8000/api/v1/atms/ATM-0002/forecast
+curl -H "Authorization: Bearer dev-admin-token" "http://127.0.0.1:8000/api/v1/fleet/replenishment-plan?within_hours=48"
 ```
 
 To start over, stop the server and delete `backend/atm_platform.db` and
@@ -68,6 +88,8 @@ The most important ones:
 | Variable | Default | Notes |
 |---|---|---|
 | `ATM_ADMIN_TOKEN` | `dev-admin-token` | **Change this** anywhere other than your own machine |
+| `ATM_CURRENCY` | `KES` | Currency of all amounts |
+| `ATM_TIMEZONE` | `Africa/Nairobi` | Used for display and alert messages |
 | `ATM_DATABASE_URL` | `sqlite:///./atm_platform.db` | Use PostgreSQL in production |
 | `ATM_OFFLINE_AFTER_SECONDS` | `300` | No contact for this long marks an ATM offline |
 | `ATM_CASHOUT_WARNING_HOURS` | `24` | How early to warn about a predicted cash-out |

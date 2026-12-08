@@ -23,10 +23,18 @@ HOURS_PER_WEEK = 168
 ONE_HOUR = timedelta(hours=1)
 # Samples needed before an hour-of-week bucket is trusted fully.
 FULL_WEIGHT_SAMPLES = 4
-# Recommended loads are rounded up to this amount ($100).
+# Default rounding for recommended loads (100.00 in the local currency).
 LOAD_ROUNDING_CENTS = 10_000
+# How far ahead the projected cash curve goes.
+PROJECTION_HOURS = 7 * 24
 
 Withdrawal = tuple[datetime, int]  # (time, amount in cents)
+
+
+@dataclass(frozen=True)
+class CashPoint:
+    at: datetime
+    cash_cents: int
 
 
 @dataclass(frozen=True)
@@ -41,6 +49,7 @@ class CashForecast:
     hours_until_cashout: float | None
     recommended_load_cents: int
     confidence: str
+    projection: list[CashPoint]
 
 
 def _utc(dt: datetime) -> datetime:
@@ -129,6 +138,26 @@ def project_cashout(
     return None
 
 
+def project_cash_curve(
+    profile: Sequence[float], now: datetime, cash_cents: int, hours: float
+) -> list[CashPoint]:
+    """Expected cash on hand at each hour boundary, ending at the cash-out
+    point (cash 0) or after `hours`."""
+    now = _utc(now)
+    points = [CashPoint(now, cash_cents)]
+    remaining = float(cash_cents)
+    if remaining <= 0:
+        return points
+    for t, length, rate in _segments(profile, now, now + timedelta(hours=hours)):
+        need = length * rate
+        if need >= remaining:
+            points.append(CashPoint(t + timedelta(hours=remaining / rate), 0))
+            return points
+        remaining -= need
+        points.append(CashPoint(t + timedelta(hours=length), round(remaining)))
+    return points
+
+
 def forecast_cash(
     *,
     withdrawals: Sequence[Withdrawal],
@@ -139,6 +168,7 @@ def forecast_cash(
     cycle_days: int = 7,
     safety_factor: float = 1.2,
     horizon_days: int = 14,
+    load_rounding_cents: int = LOAD_ROUNDING_CENTS,
 ) -> CashForecast:
     now = _utc(now)
     start = _utc(history_start)
@@ -154,7 +184,7 @@ def forecast_cash(
     hours_until = None if cashout_at is None else (cashout_at - now).total_seconds() / 3600
 
     demand_cycle = expected_demand(profile, now, cycle_days * 24)
-    load = math.ceil(demand_cycle * safety_factor / LOAD_ROUNDING_CENTS) * LOAD_ROUNDING_CENTS
+    load = math.ceil(demand_cycle * safety_factor / load_rounding_cents) * load_rounding_cents
     if capacity_cents > 0:
         load = min(load, capacity_cents)
 
@@ -176,4 +206,5 @@ def forecast_cash(
         hours_until_cashout=hours_until,
         recommended_load_cents=load,
         confidence=confidence,
+        projection=project_cash_curve(profile, now, cash_on_hand_cents, PROJECTION_HOURS),
     )
