@@ -1,0 +1,160 @@
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Annotated, Literal, Union
+
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
+
+AtmId = Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]{1,32}$")]
+DeviceName = Annotated[str, Field(min_length=1, max_length=32)]
+DeviceState = Literal["ok", "warning", "fault"]
+Severity = Literal["warning", "critical"]
+
+
+# ---------- ATM registry ----------
+
+class AtmCreate(BaseModel):
+    id: AtmId
+    name: str = Field(min_length=1, max_length=120)
+    site_type: str = Field(default="other", max_length=32)
+    address: str = Field(default="", max_length=255)
+    latitude: float | None = Field(default=None, ge=-90, le=90)
+    longitude: float | None = Field(default=None, ge=-180, le=180)
+
+
+class CassetteState(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    position: int = Field(ge=1, le=16)
+    denomination_cents: int = Field(gt=0)
+    count: int = Field(ge=0)
+    capacity: int = Field(gt=0)
+
+    @model_validator(mode="after")
+    def _count_within_capacity(self) -> CassetteState:
+        if self.count > self.capacity:
+            raise ValueError("count cannot exceed capacity")
+        return self
+
+
+def _unique_positions(cassettes: list[CassetteState]) -> None:
+    positions = [c.position for c in cassettes]
+    if len(positions) != len(set(positions)):
+        raise ValueError("cassette positions must be unique")
+
+
+class AtmRead(BaseModel):
+    id: str
+    name: str
+    site_type: str
+    address: str
+    latitude: float | None
+    longitude: float | None
+    created_at: datetime
+    last_seen_at: datetime | None
+    online: bool
+    devices: dict[str, str]
+    cassettes: list[CassetteState]
+    cash_cents: int
+    capacity_cents: int
+    predicted_cashout_at: datetime | None
+    open_alerts: int
+
+
+class AtmCreated(AtmRead):
+    api_key: str = Field(description="Shown only once. The ATM sends it in the X-ATM-Key header.")
+
+
+# ---------- Telemetry events (sent by ATMs) ----------
+
+class HeartbeatEvent(BaseModel):
+    """Periodic snapshot of device status and cassette counts."""
+
+    type: Literal["heartbeat"]
+    occurred_at: AwareDatetime
+    devices: dict[DeviceName, DeviceState] = Field(default_factory=dict, max_length=32)
+    cassettes: list[CassetteState] = Field(default_factory=list, max_length=16)
+
+    @model_validator(mode="after")
+    def _check(self) -> HeartbeatEvent:
+        _unique_positions(self.cassettes)
+        return self
+
+
+class DispenseEvent(BaseModel):
+    """Cash handed to a customer."""
+
+    type: Literal["dispense"]
+    occurred_at: AwareDatetime
+    amount_cents: int = Field(gt=0, le=10_000_000)
+
+
+class ReplenishEvent(BaseModel):
+    """Cassettes refilled; carries the new cassette state."""
+
+    type: Literal["replenish"]
+    occurred_at: AwareDatetime
+    cassettes: list[CassetteState] = Field(min_length=1, max_length=16)
+
+    @model_validator(mode="after")
+    def _check(self) -> ReplenishEvent:
+        _unique_positions(self.cassettes)
+        return self
+
+
+Event = Annotated[Union[HeartbeatEvent, DispenseEvent, ReplenishEvent], Field(discriminator="type")]
+
+
+class EventBatch(BaseModel):
+    events: list[Event] = Field(min_length=1, max_length=5000)
+
+
+class EventBatchResult(BaseModel):
+    accepted: int
+
+
+# ---------- Forecasts, alerts, fleet ----------
+
+class ForecastRead(BaseModel):
+    atm_id: str
+    generated_at: datetime
+    cash_on_hand_cents: int
+    capacity_cents: int
+    history_hours: int
+    expected_demand_24h_cents: int
+    expected_demand_cycle_cents: int
+    replenishment_cycle_days: int
+    predicted_cashout_at: datetime | None
+    hours_until_cashout: float | None
+    recommended_load_cents: int = Field(description="Total cash the ATM should hold after the next replenishment.")
+    confidence: Literal["low", "medium", "high"]
+
+
+class AlertRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    atm_id: str
+    kind: str
+    severity: Severity
+    message: str
+    created_at: datetime
+    updated_at: datetime
+    resolved_at: datetime | None
+
+
+class AlertEvaluationResult(BaseModel):
+    opened: int
+    updated: int
+    resolved: int
+
+
+class FleetSummary(BaseModel):
+    total_atms: int
+    online: int
+    offline: int
+    with_device_faults: int
+    total_cash_cents: int
+    total_capacity_cents: int
+    atms_at_cashout_risk: int
+    open_alerts: dict[str, int]

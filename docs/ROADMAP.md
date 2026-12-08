@@ -1,0 +1,44 @@
+# Roadmap
+
+Each phase ends with something we can demo to a prospective customer.
+
+## Phase 1 — Fleet & Cash backend *(in progress)*
+- [x] Platform API: ATM registry, device API keys, event ingestion
+- [x] Cash demand forecasting and cash-out prediction
+- [x] Alert engine: offline, device fault, low cash, cash-out risk
+- [x] Fleet simulator with backfill and live streaming
+- [ ] Record failed and unmet withdrawals as a distinct event
+- [ ] Per-site time zone and public-holiday calendar in forecasts
+- [ ] Measure forecast accuracy (backtesting against held-out weeks)
+
+**Demo:** "Here are your 12 ATMs. These 2 will run out of cash before Friday's
+cash-in-transit run, and this one has had a card reader fault for 3 hours."
+
+## Phase 1b — Ops dashboard
+- [ ] React + TypeScript dashboard: fleet map, list, ATM detail, alerts
+- [ ] Replenishment plan: which ATMs to visit, and how much to load in each
+- [ ] Operator login (OIDC) and roles (viewer, operator, admin)
+
+## Phase 2 — Terminal app + accessibility
+- [ ] Kiosk UI: balance, withdrawal, deposit, PIN change
+- [ ] Hardware abstraction layer (XFS4IoT-shaped) with a simulated device set
+- [ ] Transaction host: authorization against test accounts; ISO 8583 adapter
+- [ ] Accessibility: audio guidance, high contrast, large text, multiple languages, simplified mode
+- [ ] Terminal sends phase 1 telemetry natively
+
+## Phase 3 — Cardless withdrawal
+- [ ] Customer app (PWA first): stage a withdrawal, scan the ATM's QR code, confirm with biometrics
+- [ ] Token service: single-use codes that expire quickly and are bound to one ATM, with rate limits
+- [ ] Fraud controls: velocity limits, device binding, anomaly alerts
+
+## Phase 4 — Offline resilience
+- [ ] Offline authorization policy: signed risk limits pushed to the terminals
+- [ ] Tamper-evident local transaction queue with store-and-forward
+- [ ] Reconciliation and dispute handling when the link returns
+
+## Before a real pilot (not optional)
+- Production database (PostgreSQL), backups and monitoring
+- Mutual TLS for ATMs, SSO for operators, audit log
+- Security review and penetration test; PCI scoping
+- Data processing agreement with the pilot customer; data residency
+- For phases 2–4: certification with ATM vendors and the acquiring bank

@@ -1,0 +1,29 @@
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+DEFAULT_ADMIN_TOKEN = "dev-admin-token"
+
+
+class Settings(BaseSettings):
+    """Platform settings. Every field can be set with an ATM_* environment
+    variable (e.g. ATM_DATABASE_URL) or in a .env file."""
+
+    model_config = SettingsConfigDict(env_prefix="ATM_", env_file=".env", extra="ignore")
+
+    database_url: str = "sqlite:///./atm_platform.db"
+    admin_token: str = DEFAULT_ADMIN_TOKEN
+    cors_origins: list[str] = ["http://localhost:5173"]
+
+    # An ATM is considered offline after this long without any event.
+    offline_after_seconds: int = 300
+    # Raise a low-cash alert below this fraction of cassette capacity.
+    low_cash_ratio: float = 0.2
+    # Raise a cash-out alert when the predicted cash-out is within this many hours.
+    cashout_warning_hours: float = 24.0
+    # How much withdrawal history the forecaster uses.
+    forecast_history_days: int = 56
+    # Days between cash replenishments, used for the recommended load.
+    replenishment_cycle_days: int = 7
+    # How often the alert engine runs. 0 disables the background loop.
+    alert_check_interval_seconds: int = 30
+    # Reject events stamped further than this into the future (clock skew).
+    max_clock_skew_seconds: int = 300

@@ -56,3 +56,15 @@ atm_data.txt
 atm_data.txt.tmp
 atm
 atm.exe
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+*.egg-info/
+.pytest_cache/
+.env
+
+# Platform local data
+*.db
+.simulator_keys.json
