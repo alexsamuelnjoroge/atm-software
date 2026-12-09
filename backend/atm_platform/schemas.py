@@ -222,3 +222,74 @@ class FleetSummary(BaseModel):
     total_capacity_cents: int
     atms_at_cashout_risk: int
     open_alerts: dict[str, int]
+
+
+# ---------- Operators and audit ----------
+
+Role = Literal["viewer", "operator", "admin"]
+Email = Annotated[str, Field(max_length=254, pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$")]
+# E.164, e.g. +254712345678.
+Phone = Annotated[str, Field(pattern=r"^\+[1-9]\d{6,14}$")]
+Password = Annotated[str, Field(min_length=1, max_length=256)]
+PersonName = Annotated[str, Field(min_length=1, max_length=120)]
+
+
+class LoginRequest(BaseModel):
+    email: Annotated[str, Field(max_length=254)]
+    password: Password
+
+
+class UserRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    email: str
+    name: str
+    role: Role
+    phone: str | None
+    disabled: bool
+    created_at: datetime
+    last_login_at: datetime | None
+    locked_until: datetime | None
+
+
+class LoginResult(BaseModel):
+    token: str = Field(description="Send as 'Authorization: Bearer <token>'. Browsers also get an HttpOnly cookie.")
+    expires_at: datetime
+    user: UserRead
+
+
+class UserCreate(BaseModel):
+    email: Email
+    name: PersonName
+    role: Role
+    phone: Phone | None = None
+    password: Password = Field(description="Initial password; at least 12 characters.")
+
+
+class UserUpdate(BaseModel):
+    """Only the fields sent are changed. Send "phone": null to remove a number."""
+
+    name: PersonName | None = None
+    role: Role | None = None
+    phone: Phone | None = None
+    disabled: bool | None = None
+    password: Password | None = Field(default=None, description="Reset the password; signs the user out everywhere.")
+    unlock: bool | None = Field(default=None, description="Clear a lockout after failed sign-ins.")
+
+
+class PasswordChange(BaseModel):
+    current_password: Password
+    new_password: Password
+
+
+class AuditEventRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    at: datetime
+    actor_email: str
+    action: str
+    target: str
+    detail: dict
+    ip: str

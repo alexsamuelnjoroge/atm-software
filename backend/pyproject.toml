@@ -18,6 +18,7 @@ dev = ["pytest>=8"]
 
 [project.scripts]
 atm-simulator = "atm_platform.simulator:main"
+atm-manage = "atm_platform.manage:main"
 
 [build-system]
 requires = ["setuptools>=68"]

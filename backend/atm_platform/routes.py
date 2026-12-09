@@ -4,15 +4,16 @@ from dataclasses import asdict
 from datetime import timedelta
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
 from .alerts import evaluate_alerts
 from .config import Settings
 from .db import utcnow
-from .deps import authenticate_atm, get_session, get_settings, require_admin
-from .models import Alert, Atm
+from .auth import audit
+from .deps import authenticate_atm, client_ip, get_session, get_settings, require_admin, require_operator, require_viewer
+from .models import Alert, Atm, User
 from .schemas import (
     AlertEvaluationResult,
     AlertRead,
@@ -40,7 +41,7 @@ from .services import (
 )
 
 router = APIRouter(prefix="/api/v1")
-admin = [Depends(require_admin)]
+viewer = [Depends(require_viewer)]
 
 # Events older than this are rejected; nothing legitimate is queued that long.
 MAX_EVENT_AGE = timedelta(days=400)
@@ -55,21 +56,27 @@ def _get_atm(session: Session, atm_id: str) -> Atm:
 
 # ---------- ATM registry (operators) ----------
 
-@router.post("/atms", status_code=status.HTTP_201_CREATED, response_model=AtmCreated, dependencies=admin)
+@router.post("/atms", status_code=status.HTTP_201_CREATED, response_model=AtmCreated)
 def register_atm(
-    body: AtmCreate, session: Session = Depends(get_session), settings: Settings = Depends(get_settings)
+    body: AtmCreate,
+    request: Request,
+    user: User = Depends(require_admin),
+    session: Session = Depends(get_session),
+    settings: Settings = Depends(get_settings),
 ):
+    """Registers an ATM and returns its API key. The key is shown only once."""
     if session.get(Atm, body.id) is not None:
         raise HTTPException(status.HTTP_409_CONFLICT, "An ATM with this ID already exists")
     api_key = new_api_key()
     atm = Atm(**body.model_dump(), api_key_hash=hash_api_key(api_key), devices={})
     session.add(atm)
+    audit(session, "atm.registered", actor=user, target=atm.id, detail={"name": atm.name}, ip=client_ip(request))
     session.commit()
     read = atm_to_read(atm, utcnow(), settings, open_alerts=0)
     return AtmCreated(**read.model_dump(), api_key=api_key)
 
 
-@router.get("/atms", response_model=list[AtmRead], dependencies=admin)
+@router.get("/atms", response_model=list[AtmRead], dependencies=viewer)
 def list_atms(session: Session = Depends(get_session), settings: Settings = Depends(get_settings)):
     now = utcnow()
     counts = open_alert_counts(session)
@@ -77,20 +84,20 @@ def list_atms(session: Session = Depends(get_session), settings: Settings = Depe
     return [atm_to_read(a, now, settings, counts.get(a.id, 0)) for a in atms]
 
 
-@router.get("/atms/{atm_id}", response_model=AtmRead, dependencies=admin)
+@router.get("/atms/{atm_id}", response_model=AtmRead, dependencies=viewer)
 def get_atm(atm_id: str, session: Session = Depends(get_session), settings: Settings = Depends(get_settings)):
     atm = _get_atm(session, atm_id)
     return atm_to_read(atm, utcnow(), settings, open_alert_counts(session).get(atm.id, 0))
 
 
-@router.get("/atms/{atm_id}/forecast", response_model=ForecastRead, dependencies=admin)
+@router.get("/atms/{atm_id}/forecast", response_model=ForecastRead, dependencies=viewer)
 def get_forecast(atm_id: str, session: Session = Depends(get_session), settings: Settings = Depends(get_settings)):
     atm = _get_atm(session, atm_id)
     forecast = compute_forecast(session, settings, atm, utcnow())
     return ForecastRead(atm_id=atm.id, replenishment_cycle_days=settings.replenishment_cycle_days, **asdict(forecast))
 
 
-@router.get("/atms/{atm_id}/forecast/backtest", response_model=BacktestRead, dependencies=admin)
+@router.get("/atms/{atm_id}/forecast/backtest", response_model=BacktestRead, dependencies=viewer)
 def get_backtest(
     atm_id: str,
     days: int = Query(28, ge=7, le=180, description="How many past days of daily forecasts to replay."),
@@ -133,7 +140,7 @@ def post_events(
 
 # ---------- Alerts ----------
 
-@router.get("/alerts", response_model=list[AlertRead], dependencies=admin)
+@router.get("/alerts", response_model=list[AlertRead], dependencies=viewer)
 def list_alerts(
     state: Literal["open", "resolved", "all"] = "open",
     atm_id: str | None = None,
@@ -150,7 +157,7 @@ def list_alerts(
     return session.scalars(query).all()
 
 
-@router.post("/alerts/evaluate", response_model=AlertEvaluationResult, dependencies=admin)
+@router.post("/alerts/evaluate", response_model=AlertEvaluationResult, dependencies=[Depends(require_operator)])
 def run_alert_evaluation(session: Session = Depends(get_session), settings: Settings = Depends(get_settings)):
     """Runs the alert engine now instead of waiting for the next scheduled run."""
     return evaluate_alerts(session, settings, utcnow())
@@ -158,7 +165,7 @@ def run_alert_evaluation(session: Session = Depends(get_session), settings: Sett
 
 # ---------- Fleet ----------
 
-@router.get("/fleet/summary", response_model=FleetSummary, dependencies=admin)
+@router.get("/fleet/summary", response_model=FleetSummary, dependencies=viewer)
 def fleet_summary(session: Session = Depends(get_session), settings: Settings = Depends(get_settings)):
     now = utcnow()
     atms = session.scalars(select(Atm).options(selectinload(Atm.cassettes))).all()
@@ -183,7 +190,7 @@ def fleet_summary(session: Session = Depends(get_session), settings: Settings = 
     )
 
 
-@router.get("/fleet/replenishment-plan", response_model=ReplenishmentPlan, dependencies=admin)
+@router.get("/fleet/replenishment-plan", response_model=ReplenishmentPlan, dependencies=viewer)
 def replenishment_plan(
     within_hours: float = Query(default=48, gt=0, le=24 * 14),
     session: Session = Depends(get_session),

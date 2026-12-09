@@ -126,58 +126,115 @@ export interface ReplenishmentPlan {
   total_to_add_cents: number;
 }
 
-// ---------- Session token ----------
-// Kept in sessionStorage so it is forgotten when the tab closes.
-// To be replaced by SSO (OIDC) before a pilot.
+// ---------- Users and audit ----------
 
-const TOKEN_KEY = "atm.adminToken";
+export type Role = "viewer" | "operator" | "admin";
 
-export function getToken(): string | null {
-  try {
-    return sessionStorage.getItem(TOKEN_KEY);
-  } catch {
-    return null;
-  }
+export interface User {
+  id: number;
+  email: string;
+  name: string;
+  role: Role;
+  phone: string | null;
+  disabled: boolean;
+  created_at: string;
+  last_login_at: string | null;
+  locked_until: string | null;
 }
 
-export function saveToken(token: string): void {
-  try {
-    sessionStorage.setItem(TOKEN_KEY, token);
-  } catch {
-    /* storage unavailable: the session lasts until reload */
-  }
+export interface NewUser {
+  email: string;
+  name: string;
+  role: Role;
+  phone?: string | null;
+  password: string;
 }
 
-export function clearToken(): void {
-  try {
-    sessionStorage.removeItem(TOKEN_KEY);
-  } catch {
-    /* ignore */
-  }
+export type UserChanges = Partial<Pick<User, "name" | "role" | "phone" | "disabled">> & {
+  password?: string;
+  unlock?: boolean;
+};
+
+export interface AuditEvent {
+  id: number;
+  at: string;
+  actor_email: string;
+  action: string;
+  target: string;
+  detail: Record<string, unknown>;
+  ip: string;
 }
 
 // ---------- Requests ----------
+// The session lives in an HttpOnly cookie set by the API, so this code never
+// sees it. The dashboard and the API must be served from the same site
+// (Vite's proxy does this in development; a reverse proxy in production).
 
+/** The session is missing or has ended; the user needs to sign in. */
 export class AuthError extends Error {}
 
-const API_BASE = (import.meta.env.VITE_API_BASE as string | undefined) ?? "";
-
-async function request<T>(path: string, token: string | null = getToken()): Promise<T> {
-  const res = await fetch(`${API_BASE}/api/v1${path}`, {
-    headers: token ? { Authorization: `Bearer ${token}` } : {},
-  });
-  if (res.status === 401) throw new AuthError("Your session has expired. Please sign in again.");
-  if (!res.ok) throw new Error(`The server returned ${res.status} ${res.statusText}.`);
-  return (await res.json()) as T;
+/** The API refused a request; `message` is the reason, ready to show. */
+export class ApiError extends Error {
+  constructor(
+    public status: number,
+    message: string,
+  ) {
+    super(message);
+  }
 }
 
+function detailOf(body: unknown): string | undefined {
+  const detail = (body as { detail?: unknown } | null)?.detail;
+  if (typeof detail === "string") return detail;
+  // FastAPI validation errors: [{loc: [..., "field"], msg: "..."}]
+  if (Array.isArray(detail) && detail.length) {
+    const first = detail[0] as { loc?: unknown[]; msg?: string };
+    const field = first.loc?.[first.loc.length - 1];
+    return field ? `${String(field)}: ${first.msg}` : first.msg;
+  }
+  return undefined;
+}
+
+async function request<T>(path: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
+  const method = init.method ?? "GET";
+  const headers: Record<string, string> = {};
+  // Required by the API on cookie-authenticated writes (blocks cross-site forgery).
+  if (method !== "GET") headers["X-Requested-With"] = "fetch";
+  if (init.body !== undefined) headers["Content-Type"] = "application/json";
+
+  const res = await fetch(`/api/v1${path}`, {
+    method,
+    headers,
+    body: init.body === undefined ? undefined : JSON.stringify(init.body),
+    credentials: "same-origin",
+  });
+  if (res.status === 204) return undefined as T;
+  const body = await res.json().catch(() => null);
+  if (res.status === 401) throw new AuthError(detailOf(body) ?? "Please sign in again.");
+  if (!res.ok) throw new ApiError(res.status, detailOf(body) ?? `The server returned ${res.status} ${res.statusText}.`);
+  return body as T;
+}
+
+const atmPath = (id: string) => `/atms/${encodeURIComponent(id)}`;
+
 export const api = {
-  summary: (token?: string) => request<FleetSummary>("/fleet/summary", token),
+  login: (email: string, password: string) =>
+    request<{ user: User; expires_at: string }>("/auth/login", { method: "POST", body: { email, password } }),
+  logout: () => request<void>("/auth/logout", { method: "POST" }),
+  me: () => request<User>("/auth/me"),
+  changePassword: (current_password: string, new_password: string) =>
+    request<void>("/auth/password", { method: "POST", body: { current_password, new_password } }),
+
+  users: () => request<User[]>("/users"),
+  createUser: (user: NewUser) => request<User>("/users", { method: "POST", body: user }),
+  updateUser: (id: number, changes: UserChanges) => request<User>(`/users/${id}`, { method: "PATCH", body: changes }),
+  audit: (limit = 100) => request<AuditEvent[]>(`/audit?limit=${limit}`),
+
+  summary: () => request<FleetSummary>("/fleet/summary"),
   atms: () => request<Atm[]>("/atms"),
-  atm: (id: string) => request<Atm>(`/atms/${encodeURIComponent(id)}`),
-  forecast: (id: string) => request<Forecast>(`/atms/${encodeURIComponent(id)}/forecast`),
-  backtest: (id: string, days = 28) =>
-    request<Backtest>(`/atms/${encodeURIComponent(id)}/forecast/backtest?days=${days}`),
+  atm: (id: string) => request<Atm>(atmPath(id)),
+  forecast: (id: string) => request<Forecast>(`${atmPath(id)}/forecast`),
+  backtest: (id: string, days = 28) => request<Backtest>(`${atmPath(id)}/forecast/backtest?days=${days}`),
   alerts: (opts: { state?: "open" | "resolved" | "all"; atmId?: string; limit?: number } = {}) => {
     const q = new URLSearchParams({ state: opts.state ?? "open", limit: String(opts.limit ?? 200) });
     if (opts.atmId) q.set("atm_id", opts.atmId);

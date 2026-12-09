@@ -2,9 +2,6 @@ from datetime import date
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-DEFAULT_ADMIN_TOKEN = "dev-admin-token"
-
-
 class Settings(BaseSettings):
     """Platform settings. Every field can be set with an ATM_* environment
     variable (e.g. ATM_DATABASE_URL) or in a .env file."""
@@ -17,8 +14,18 @@ class Settings(BaseSettings):
     timezone: str = "Africa/Nairobi"
 
     database_url: str = "sqlite:///./atm_platform.db"
-    admin_token: str = DEFAULT_ADMIN_TOKEN
     cors_origins: list[str] = ["http://localhost:5173"]
+
+    # Operator sessions end after this long idle, and after this long at most.
+    session_idle_minutes: int = 60
+    session_max_hours: int = 12
+    # Send the session cookie only over HTTPS. Browsers treat http://localhost
+    # as secure, so this can stay on in development; turn it off only for
+    # plain-HTTP test setups on other hosts.
+    cookie_secure: bool = True
+    # Lock an account for a while after this many failed sign-ins in a row.
+    login_max_failures: int = 5
+    login_lockout_minutes: int = 15
 
     # An ATM is considered offline after this long without any event.
     offline_after_seconds: int = 300

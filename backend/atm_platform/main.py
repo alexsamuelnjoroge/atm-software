@@ -12,12 +12,16 @@ from collections.abc import AsyncIterator
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy import select
 from sqlalchemy.orm import sessionmaker
 
 from . import __version__
 from .alerts import evaluate_alerts
-from .config import DEFAULT_ADMIN_TOKEN, Settings
+from .auth import purge_expired_sessions
+from .auth_routes import router as auth_router
+from .config import Settings
 from .db import Base, make_engine, utcnow
+from .models import User
 from .routes import router
 
 logger = logging.getLogger("atm_platform")
@@ -25,7 +29,9 @@ logger = logging.getLogger("atm_platform")
 
 def _run_alert_check(app: FastAPI) -> None:
     with app.state.sessionmaker() as session:
-        result = evaluate_alerts(session, app.state.settings, utcnow())
+        now = utcnow()
+        result = evaluate_alerts(session, app.state.settings, now)
+        purge_expired_sessions(session, app.state.settings, now)
     if result.opened or result.resolved:
         logger.info("Alerts: %d opened, %d updated, %d resolved", result.opened, result.updated, result.resolved)
 
@@ -41,12 +47,16 @@ async def _alert_loop(app: FastAPI, interval: int) -> None:
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or Settings()
-    if settings.admin_token == DEFAULT_ADMIN_TOKEN:
-        logger.warning("Using the default admin token. Set ATM_ADMIN_TOKEN before deploying anywhere.")
 
     engine = make_engine(settings.database_url)
     # Schema migrations (Alembic) come before the first pilot; create_all is fine for now.
     Base.metadata.create_all(engine)
+    with sessionmaker(engine)() as session:
+        if session.scalar(select(User.id).limit(1)) is None:
+            logger.warning(
+                "No users yet. Create the first admin with: "
+                "atm-manage create-user --email you@example.com --name 'Your Name' --role admin"
+            )
 
     @contextlib.asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -70,6 +80,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
+    app.include_router(auth_router)
     app.include_router(router)
 
     @app.get("/healthz", include_in_schema=False)

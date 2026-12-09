@@ -22,7 +22,9 @@ cash-in-transit run, and this one has had a card reader fault for 3 hours."
 ## Phase 1b — Ops dashboard *(first version done)*
 - [x] React + TypeScript dashboard: fleet map, ATM list, ATM detail with forecast chart, alerts
 - [x] Cash plan: which ATMs to refill, and how much to load in each, with CSV export
-- [ ] Operator login (OIDC) and roles (viewer, operator, admin)
+- [x] Operator accounts and roles (viewer, operator, admin), sessions, lockout, audit log
+- [ ] Single sign-on with the bank's identity provider (OIDC, e.g. Microsoft Entra ID)
+- [ ] Two-factor sign-in for admins
 - [ ] Route planning for cash-in-transit crews (group refills by area)
 - [ ] SMS/email notifications for critical alerts (e.g. through Africa's Talking)
 

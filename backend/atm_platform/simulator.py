@@ -7,12 +7,16 @@ During an outage it can't authorize withdrawals, and it queues replenishment
 events and sends them when the link returns, the way a real ATM would.
 
 Usage:
-    python -m atm_platform.simulator --atms 12 --backfill-days 28 --live
+    python -m atm_platform.simulator --email you@example.com --backfill-days 28 --live
+
+It signs in as an admin user (needed to register ATMs). The password is read
+from ATM_SIM_PASSWORD or prompted for.
 """
 
 from __future__ import annotations
 
 import argparse
+import getpass
 import json
 import math
 import os
@@ -300,13 +304,35 @@ class SimAtm:
 # ---------- Talking to the platform ----------
 
 class PlatformClient:
-    def __init__(self, base_url: str, admin_token: str):
+    """Signs in as an admin user (needed to register ATMs) and signs in again
+    if the session expires during a long live run."""
+
+    def __init__(self, base_url: str, email: str, password: str):
         self.http = httpx.Client(base_url=base_url, timeout=60)
-        self.admin_headers = {"Authorization": f"Bearer {admin_token}"}
+        self._credentials = {"email": email, "password": password}
+        self._token: str | None = None
+
+    def _login(self) -> None:
+        r = self.http.post("/api/v1/auth/login", json=self._credentials)
+        if r.status_code == 401:
+            raise SystemExit(f"Sign-in failed for {self._credentials['email']}: {r.json().get('detail')}")
+        _raise_for_status(r)
+        self._token = r.json()["token"]
+        self.http.cookies.clear()  # use the bearer token only
+
+    def _operator_request(self, method: str, path: str, **kwargs) -> httpx.Response:
+        for attempt in range(2):
+            if self._token is None:
+                self._login()
+            r = self.http.request(method, path, headers={"Authorization": f"Bearer {self._token}"}, **kwargs)
+            if r.status_code != 401 or attempt:
+                return r
+            self._token = None
+        return r
 
     def register(self, sim: SimAtm) -> str | None:
         """Returns the new API key, or None if the ATM already exists."""
-        r = self.http.post("/api/v1/atms", json=sim.registration(), headers=self.admin_headers)
+        r = self._operator_request("POST", "/api/v1/atms", json=sim.registration())
         if r.status_code == 409:
             return None
         _raise_for_status(r)
@@ -322,7 +348,7 @@ class PlatformClient:
             _raise_for_status(r)
 
     def evaluate_alerts(self) -> dict:
-        r = self.http.post("/api/v1/alerts/evaluate", headers=self.admin_headers)
+        r = self._operator_request("POST", "/api/v1/alerts/evaluate")
         _raise_for_status(r)
         return r.json()
 
@@ -354,7 +380,8 @@ def _parse_center(value: str) -> tuple[float, float]:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Simulate a fleet of ATMs against the platform API.")
     parser.add_argument("--base-url", default="http://127.0.0.1:8000")
-    parser.add_argument("--admin-token", default=os.environ.get("ATM_ADMIN_TOKEN", "dev-admin-token"))
+    parser.add_argument("--email", default=os.environ.get("ATM_SIM_EMAIL"),
+                        help="admin user to register ATMs as (or set ATM_SIM_EMAIL)")
     parser.add_argument("--atms", type=int, default=12, help="number of ATMs (default 12)")
     parser.add_argument("--backfill-days", type=int, default=28, help="days of history for new ATMs (default 28)")
     parser.add_argument("--live", action="store_true", help="keep streaming in real time after the backfill")
@@ -363,8 +390,12 @@ def main(argv: list[str] | None = None) -> int:
                         help="center for ATMs beyond the 12 named sites, as LAT,LON (default Nairobi)")
     parser.add_argument("--keys-file", type=Path, default=Path(".simulator_keys.json"))
     args = parser.parse_args(argv)
+    if not args.email:
+        parser.error("--email is required (an admin user; create one with atm-manage create-user)")
+    # The password comes from the environment or a prompt, never the command line.
+    password = os.environ.get("ATM_SIM_PASSWORD") or getpass.getpass(f"Password for {args.email}: ")
 
-    client = PlatformClient(args.base_url, args.admin_token)
+    client = PlatformClient(args.base_url, args.email, password)
     keys = _load_keys(args.keys_file)
     now = _floor_minute(datetime.now(timezone.utc))
     start = now - timedelta(days=args.backfill_days)

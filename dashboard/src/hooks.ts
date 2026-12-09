@@ -1,7 +1,20 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type DependencyList, type RefObject } from "react";
-import { AuthError } from "./api";
+import { AuthError, type Role, type User } from "./api";
 
-export const AuthContext = createContext<{ signOut: (message?: string) => void }>({ signOut: () => {} });
+interface AuthState {
+  user: User | null;
+  /** Ends the local session, e.g. when the server says it has expired. */
+  signOut: (message?: string) => void;
+}
+
+export const AuthContext = createContext<AuthState>({ user: null, signOut: () => {} });
+
+const RANK: Record<Role, number> = { viewer: 0, operator: 1, admin: 2 };
+
+/** Mirrors the API's role check, to hide what the user can't do. */
+export function hasRole(user: User | null, role: Role): boolean {
+  return !!user && RANK[user.role] >= RANK[role];
+}
 
 export function useAuth() {
   return useContext(AuthContext);

@@ -37,17 +37,22 @@ pip install -e ".[dev]"
 # Run the tests
 pytest
 
+# Create the first admin (prompts for a password of 12+ characters)
+atm-manage create-user --email you@example.com --name "Your Name" --role admin
+
 # Start the API (docs at http://127.0.0.1:8000/docs)
 uvicorn atm_platform.main:create_app --factory --reload
 ```
 
 In a second terminal, simulate a network of 12 ATMs. This backfills 4 weeks
-of history and then streams live telemetry:
+of history and then streams live telemetry. It signs in as your admin user,
+because registering ATMs needs the admin role; it prompts for the password,
+or reads it from `ATM_SIM_PASSWORD`:
 
 ```sh
 cd backend
 .venv/Scripts/activate
-python -m atm_platform.simulator --atms 12 --backfill-days 28 --live
+python -m atm_platform.simulator --email you@example.com --backfill-days 28 --live
 ```
 
 ## Quick start (dashboard)
@@ -60,22 +65,41 @@ npm install
 npm run dev
 ```
 
-Open http://localhost:5173 and sign in with the admin token (`dev-admin-token`
-by default). To skip the sign-in screen during development, start it with
-`VITE_DEV_ADMIN_TOKEN=dev-admin-token npm run dev`. If the backend isn't on
-port 8000, set `API_TARGET`, e.g. `API_TARGET=http://127.0.0.1:8765 npm run dev`.
+Open http://localhost:5173 and sign in with your email and password. Admins
+can add other users under **Users**. If the backend isn't on port 8000, set
+`API_TARGET`, e.g. `API_TARGET=http://127.0.0.1:8765 npm run dev`.
+
+The session is kept in an HttpOnly cookie, so in production the dashboard and
+the API must be served from the same site (for example, a reverse proxy that
+sends `/api` to the backend and everything else to the built `dashboard/dist`).
 
 ## Using the API directly
 
-The default dev admin token is `dev-admin-token`:
+Sign in to get a session token, then send it as a bearer token. Sessions end
+after 60 minutes idle or 12 hours.
 
 ```sh
-curl -H "Authorization: Bearer dev-admin-token" http://127.0.0.1:8000/api/v1/fleet/summary
-curl -H "Authorization: Bearer dev-admin-token" http://127.0.0.1:8000/api/v1/alerts
-curl -H "Authorization: Bearer dev-admin-token" http://127.0.0.1:8000/api/v1/atms/ATM-0002/forecast
-curl -H "Authorization: Bearer dev-admin-token" "http://127.0.0.1:8000/api/v1/fleet/replenishment-plan?within_hours=48"
-curl -H "Authorization: Bearer dev-admin-token" "http://127.0.0.1:8000/api/v1/atms/ATM-0002/forecast/backtest?days=28"
+curl -s -X POST http://127.0.0.1:8000/api/v1/auth/login   -H "Content-Type: application/json"   -d '{"email": "you@example.com", "password": "your password"}'
+# {"token": "ses_...", ...}
+TOKEN=ses_...   # paste the token from the response
+
+curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8000/api/v1/fleet/summary
+curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8000/api/v1/alerts
+curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8000/api/v1/atms/ATM-0002/forecast
+curl -H "Authorization: Bearer $TOKEN" "http://127.0.0.1:8000/api/v1/fleet/replenishment-plan?within_hours=48"
+curl -H "Authorization: Bearer $TOKEN" "http://127.0.0.1:8000/api/v1/atms/ATM-0002/forecast/backtest?days=28"
 ```
+
+### Roles
+
+| Role | Can |
+|---|---|
+| Viewer | See the fleet, forecasts, alerts and the cash plan |
+| Operator | Everything a viewer can, plus run alert checks |
+| Admin | Everything, plus register ATMs, manage users and read the audit log |
+
+`atm-manage` also has `reset-password` (which also unlocks and re-enables the
+account, for an admin who is locked out) and `list-users`.
 
 The backtest needs history from before the window it scores, so for
 meaningful numbers backfill more than the default 28 days, e.g.
@@ -92,12 +116,14 @@ The most important ones:
 
 | Variable | Default | Notes |
 |---|---|---|
-| `ATM_ADMIN_TOKEN` | `dev-admin-token` | **Change this** anywhere other than your own machine |
 | `ATM_CURRENCY` | `KES` | Currency of all amounts |
 | `ATM_TIMEZONE` | `Africa/Nairobi` | Used for display and alert messages |
 | `ATM_DATABASE_URL` | `sqlite:///./atm_platform.db` | Use PostgreSQL in production |
 | `ATM_OFFLINE_AFTER_SECONDS` | `300` | No contact for this long marks an ATM offline |
 | `ATM_CASHOUT_WARNING_HOURS` | `24` | How early to warn about a predicted cash-out |
+| `ATM_SESSION_IDLE_MINUTES` / `ATM_SESSION_MAX_HOURS` | `60` / `12` | When operator sessions end |
+| `ATM_COOKIE_SECURE` | `true` | Send the session cookie over HTTPS only (`localhost` counts as secure) |
+| `ATM_LOGIN_MAX_FAILURES` / `ATM_LOGIN_LOCKOUT_MINUTES` | `5` / `15` | Lock an account after repeated failed sign-ins |
 | `ATM_HOLIDAY_COUNTRY` | `KE` | Statutory holiday rules for forecasting; empty for none |
 | `ATM_EXTRA_HOLIDAYS` | `[]` | Gazetted extra holidays, e.g. `'["2026-03-20"]'` for Idd-ul-Fitr |
 | `ATM_PAYDAY_START_DAY` / `ATM_PAYDAY_END_DAY` | `25` / `2` | Month-end salary window, wrapping into the next month |

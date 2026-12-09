@@ -145,12 +145,26 @@ industry advisers before relying on them:**
 ## Security principles
 - Every ATM authenticates with its own credential. Today that is an API key;
   in production it will be mutual TLS with device certificates.
-- Operators authenticate with a bearer token. This will be replaced with
-  OIDC/SSO and role-based access before any pilot.
+- Operators sign in with their own account and one of three roles (viewer,
+  operator, admin). Passwords are hashed with scrypt; accounts lock after
+  repeated failures. Sessions are server-side, so signing out, disabling a
+  user or resetting a password takes effect at once. The dashboard keeps the
+  session in an HttpOnly, SameSite=Strict cookie, and cookie-authenticated
+  writes must carry an `X-Requested-With` header (CSRF protection). API
+  clients use the same session as a bearer token.
+- Sign-ins (including failures), user changes and ATM registrations are
+  recorded in an append-only audit log that admins can read.
+- Single sign-on (OIDC) with the bank's identity provider, and two-factor
+  sign-in for admins, are next. Most banks will require one of them.
 - Event timestamps are validated, and events from the future are rejected.
 - No card data or PINs are stored in the fleet platform.
 
 ## Known simplifications (phase 1)
+- Sign-in throttling is per account: anyone who knows an operator's email
+  can lock that account for 15 minutes. Per-IP rate limiting at the reverse
+  proxy should be added in front of `/api/v1/auth/login`.
+- Behind a reverse proxy, run uvicorn with `--proxy-headers` (and trusted
+  `--forwarded-allow-ips`) so the audit log records real client addresses.
 - Demand is modelled in the platform's time zone (`ATM_TIMEZONE`), not per
   site. Fine for one country; a multi-country fleet needs per-site zones and
   calendars.

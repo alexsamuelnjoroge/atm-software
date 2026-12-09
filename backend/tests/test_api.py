@@ -33,7 +33,7 @@ def open_alerts(client, atm_id):
 
 # ---------- Auth ----------
 
-def test_operator_endpoints_require_admin_token(client):
+def test_operator_endpoints_require_sign_in(client):
     assert client.get("/api/v1/atms").status_code == 401
     assert client.get("/api/v1/atms", headers={"Authorization": "Bearer wrong"}).status_code == 401
     assert client.get("/api/v1/atms", headers=ADMIN).status_code == 200
